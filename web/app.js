@@ -5,8 +5,9 @@ const fmt = (n, d = 0) => (n == null || isNaN(n)) ? '—'
 const sgn = (n, d = 0) => (n > 0 ? '+' : '') + fmt(n, d);
 const cls = n => n > 0 ? 'up' : n < 0 ? 'down' : '';
 const MULT = 50; // 台指選擇權每點 50 元
+const NEAR = 0.08; // 籌碼牆搜尋範圍：現價 ±8%
 
-const S = { eod: null, live: null, liveErr: false, code: null, tab: 'overview', mode: 'oi', range: 45, rentCode: null };
+const S = { eod: null, live: null, tick: null, liveErr: false, code: null, tab: 'chart', mode: 'oi', range: 45, rentCode: null };
 
 /* ---------- 計算 ---------- */
 function expiryMs(c) { return Date.parse(c.expiry + 'T13:30:00+08:00'); }
@@ -24,9 +25,13 @@ function model() {
   });
   const lastFut = S.eod.fut[S.eod.fut.length - 1] || {};
   const lf = S.live && S.live.fut;
-  const F = lf ? lf.last : lastFut.c;
-  const ref = lf ? lf.ref : (S.eod.fut[S.eod.fut.length - 2] || {}).c;
-  const best = key => rows.reduce((a, b) => b[key] > a[key] ? b : a, rows[0]);
+  const tk = S.tick && Date.now() - S.tick.at < 20000 && S.tick.fresh ? S.tick : null; // FinMind 即時快照優先
+  const F = tk ? tk.last : lf ? lf.last : lastFut.c;
+  const ref = tk ? tk.ref : lf ? lf.ref : (S.eod.fut[S.eod.fut.length - 2] || {}).c;
+  // 籌碼牆只在現價 ±8% 內找，避免深價外的舊部位蓋過真正有意義的支撐壓力
+  const nearRows = rows.filter(r => Math.abs(r.k - F) <= F * NEAR);
+  const pool = nearRows.length ? nearRows : rows;
+  const best = key => pool.reduce((a, b) => b[key] > a[key] ? b : a, pool[0]);
   const callWall = best('coi'), putWall = best('poi');
   const payout = k => {
     let cp = 0, pp = 0;
@@ -41,7 +46,7 @@ function model() {
   const sd = straddle / 0.8;
   const sum = key => rows.reduce((a, r) => a + r[key], 0);
   const days = (expiryMs(c) - Date.now()) / 864e5;
-  return { c, rows, F, ref, chg: F - ref, callWall, putWall, pain, painV, payout, atm, straddle, sd,
+  return { c, rows, pool, F, ref, chg: F - ref, callWall, putWall, pain, painV, payout, atm, straddle, sd,
            pcr: sum('coi') ? sum('poi') / sum('coi') : null, sumC: sum('coi'), sumP: sum('poi'),
            sumCd: sum('cdoi'), sumPd: sum('pdoi'), days, liveOn, futName: lf ? lf.name : '台指期（盤後）' };
 }
@@ -338,11 +343,254 @@ function renderInst() {
   });
 }
 
+/* ---------- TradingView 走勢圖：把籌碼位置投影到 K 線上 ---------- */
+const K = { chart: null, candle: null, vol: null, prof: null, lines: [], bars: [], tf: 5, sig: '', m: null, lv: [], src: '',
+            layers: { wall: true, pain: true, sd: true, prof: true, fit: true } };
+const cssv = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; };
+
+// 所選合約的籌碼價位：Call/Put 未平倉前三大、最大痛點、±1σ
+function levels(m) {
+  const top = key => m.pool.filter(r => r[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 3);
+  const L = [];
+  top('coi').forEach((r, i) => L.push({ g: 'wall', c: '--call', price: r.k, title: i ? `Call #${i + 1}` : 'Call 牆', main: !i, oi: r.coi, doi: r.cdoi, desc: '壓力' }));
+  top('poi').forEach((r, i) => L.push({ g: 'wall', c: '--put', price: r.k, title: i ? `Put #${i + 1}` : 'Put 牆', main: !i, oi: r.poi, doi: r.pdoi, desc: '支撐' }));
+  L.push({ g: 'pain', c: '--accent', price: m.pain, title: '最大痛點', main: true, desc: '賣方賠付最少的結算價' });
+  if (m.sd > 0) {
+    L.push({ g: 'sd', c: '--blue', price: Math.round(m.F + m.sd), title: '+1σ', main: true, desc: '預期波動上緣' });
+    L.push({ g: 'sd', c: '--blue', price: Math.round(m.F - m.sd), title: '−1σ', main: true, desc: '預期波動下緣' });
+  }
+  return L;
+}
+
+// 同一價位有多個標記時合併成一條線，樣式以主要價位（牆、痛點）為準
+function mergeLevels(list, sep) {
+  const by = new Map();
+  for (const l of list) {
+    const a = by.get(l.price);
+    if (!a) by.set(l.price, { ...l });
+    else if (l.main && !a.main) by.set(l.price, { ...l, title: l.title + sep + a.title });
+    else a.title += sep + l.title;
+  }
+  return [...by.values()];
+}
+
+// 右側未平倉橫條：每個履約價上方畫 Call、下方畫 Put，長度為口數
+class OIProfile {
+  constructor() { this.rows = []; this.on = true; this.F = 0; }
+  attached(p) { this.series = p.series; this.req = p.requestUpdate; }
+  detached() { this.series = null; }
+  updateAllViews() {}
+  paneViews() {
+    const self = this;
+    return [{ zOrder: () => 'bottom', renderer: () => ({ draw: t => t.useMediaCoordinateSpace(s => self.draw(s.context, s.mediaSize)) }) }];
+  }
+  draw(ctx, size) {
+    if (!this.on || !this.series || this.rows.length < 2) return;
+    const Y = p => this.series.priceToCoordinate(p);
+    const ks = this.rows.map(r => r.k);
+    let dk = Infinity; for (let i = 1; i < ks.length; i++) if (ks[i] - ks[i - 1] > 0) dk = Math.min(dk, ks[i] - ks[i - 1]);
+    const y0 = Y(this.F), y1 = Y(this.F + dk); if (y0 == null || y1 == null) return;
+    // 履約價太密時合併成較大的價格帶，確保每條至少約 9px 高
+    const px = Math.abs(y1 - y0) || 1, mult = [1, 2, 4, 10, 20, 40, 100].find(n => n * px >= 9) || 100, bin = dk * mult;
+    const acc = new Map();
+    for (const r of this.rows) {
+      const k = Math.round(r.k / bin) * bin, a = acc.get(k) || { k, coi: 0, poi: 0 };
+      a.coi += r.coi; a.poi += r.poi; acc.set(k, a);
+    }
+    const h = Math.max(2, Math.min(9, px * mult * 0.42));
+    const vis = [...acc.values()].filter(r => { const y = Y(r.k); return y != null && y > -10 && y < size.height + 10; });
+    const max = Math.max(1, ...vis.map(r => Math.max(r.coi, r.poi)));
+    const W = Math.min(size.width * 0.3, 240), call = cssv('--call'), put = cssv('--put');
+    ctx.font = '10px -apple-system, "PingFang TC", sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (const r of vis) {
+      const y = Y(r.k), wc = r.coi / max * W, wp = r.poi / max * W;
+      ctx.fillStyle = rgba(call, .5); ctx.fillRect(size.width - wc, y - h, wc, h);
+      ctx.fillStyle = rgba(put, .5); ctx.fillRect(size.width - wp, y, wp, h);
+      if (h >= 4) {
+        if (r.coi >= max * .15) { ctx.fillStyle = call; ctx.fillText(fmt(r.coi), size.width - wc - 4, y - h / 2); }
+        if (r.poi >= max * .15) { ctx.fillStyle = put; ctx.fillText(fmt(r.poi), size.width - wp - 4, y + h / 2); }
+      }
+    }
+  }
+}
+
+function themeChart() {
+  if (!K.chart) return;
+  const up = cssv('--call'), dn = cssv('--put');
+  K.chart.applyOptions({
+    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: true,
+              fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif' },
+    grid: { vertLines: { color: rgba(cssv('--line'), .5) }, horzLines: { color: rgba(cssv('--line'), .5) } },
+    rightPriceScale: { borderColor: cssv('--line') }, timeScale: { borderColor: cssv('--line') },
+  });
+  K.candle.applyOptions({ upColor: up, borderUpColor: up, wickUpColor: up, downColor: dn, borderDownColor: dn, wickDownColor: dn });
+  K.sig = '';
+}
+
+function initChart() {
+  const LC = window.LightweightCharts, el = $('#tvchart');
+  if (!LC) { el.innerHTML = '<p class="note">圖表元件載入失敗（無法連線到 unpkg.com），請檢查網路後重新整理。</p>'; return false; }
+  K.chart = LC.createChart(el, {
+    autoSize: true, crosshair: { mode: LC.CrosshairMode.Normal },
+    localization: { locale: 'zh-TW', priceFormatter: p => fmt(p) },
+    timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 14 },
+    rightPriceScale: { scaleMargins: { top: .08, bottom: .2 } },
+  });
+  K.candle = K.chart.addSeries(LC.CandlestickSeries, {
+    priceFormat: { type: 'price', precision: 0, minMove: 1 },
+    autoscaleInfoProvider: orig => { // 讓主要籌碼價位（距現價 8% 內）一起進入畫面
+      const r = orig();
+      if (!r || !r.priceRange || !K.layers.fit || !K.m) return r;
+      for (const l of K.lv) if (l.main && K.layers[l.g] && Math.abs(l.price - K.m.F) <= K.m.F * .08) {
+        r.priceRange.minValue = Math.min(r.priceRange.minValue, l.price); r.priceRange.maxValue = Math.max(r.priceRange.maxValue, l.price);
+      }
+      return r;
+    },
+  });
+  K.vol = K.chart.addSeries(LC.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
+  K.chart.priceScale('vol').applyOptions({ scaleMargins: { top: .86, bottom: 0 } });
+  K.prof = new OIProfile(); K.candle.attachPrimitive(K.prof);
+  K.chart.subscribeCrosshairMove(p => {
+    const b = p && p.seriesData && p.seriesData.get(K.candle);
+    $('#kOhlc').innerHTML = b ? `<span>開 ${fmt(b.open)}</span><span>高 ${fmt(b.high)}</span><span>低 ${fmt(b.low)}</span><span class="${cls(b.close - b.open)}">收 ${fmt(b.close)}</span>` : '';
+  });
+  themeChart();
+  return true;
+}
+
+function aggregate(bars, tf) {
+  const out = []; let cur = null;
+  for (const b of bars) {
+    const day = Math.floor(b[0] / 86400) * 86400, hm = (b[0] - day) / 60;
+    const base = hm >= 525 && hm < 825 ? 525 : 0; // 日盤從 08:45 起算
+    const t = day + (base + Math.floor((hm - base) / tf) * tf) * 60;
+    if (cur && cur.time === t) { cur.high = Math.max(cur.high, b[2]); cur.low = Math.min(cur.low, b[3]); cur.close = b[4]; cur.v += b[5]; }
+    else { cur = { time: t, open: b[1], high: b[2], low: b[3], close: b[4], v: b[5] }; out.push(cur); }
+  }
+  return out;
+}
+
+function chartBars(tail) {
+  if (K.tf === 'D') {
+    const out = S.eod.fut.map(f => ({ time: Date.parse(f.date + 'T00:00:00Z') / 1000, open: f.o, high: f.h, low: f.l, close: f.c, v: f.v }));
+    const t = S.tick, last = out[out.length - 1];
+    if (t && last) {
+      const day = Math.floor(t.t / 86400) * 86400;
+      if (day > last.time) out.push({ time: day, open: t.open, high: t.high, low: t.low, close: t.last, v: t.vol });
+    }
+    return tail ? out.slice(-1) : out;
+  }
+  return aggregate(tail ? K.bars.slice(-300) : K.bars, K.tf);
+}
+const volBar = b => ({ time: b.time, value: b.v, color: rgba(cssv(b.close >= b.open ? '--call' : '--put'), .35) });
+
+function setChartData(reset) {
+  if (!K.chart || !S.eod) return;
+  const data = chartBars(false); if (!data.length) return;
+  K.chart.applyOptions({ timeScale: { timeVisible: K.tf !== 'D' } });
+  K.candle.setData(data); K.vol.setData(data.map(volBar));
+  if (reset) {
+    const n = data.length, show = K.tf === 'D' ? 45 : K.tf === 60 ? 110 : 160;
+    K.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + 14 });
+    K.chart.priceScale('right').applyOptions({ autoScale: true });
+  }
+}
+
+function applyTick() {
+  const t = S.tick; if (!t || !K.chart) return;
+  if (K.tf !== 'D') {
+    if (!K.bars.length) return;
+    const mt = Math.floor(t.t / 60) * 60, last = K.bars[K.bars.length - 1];
+    if (mt === last[0]) { last[2] = Math.max(last[2], t.last); last[3] = Math.min(last[3], t.last); last[4] = t.last; last[5] += t.dv || 0; }
+    else if (mt > last[0] && t.fresh) K.bars.push([mt, t.last, t.last, t.last, t.last, t.dv || 0]);
+    else return;
+    t.dv = 0;
+  }
+  const b = chartBars(true).pop(); if (!b) return;
+  try { K.candle.update(b); K.vol.update(volBar(b)); } catch (e) { setChartData(false); }
+}
+
+let klineBusy = false;
+async function loadKline() {
+  if (klineBusy || document.hidden || S.tab !== 'chart' || !S.eod) return;
+  klineBusy = true;
+  try {
+    const j = await (await fetch('/api/kline')).json();
+    if (j.error) throw new Error(j.error);
+    const first = !K.bars.length; K.bars = j.bars; K.src = j.source;
+    if (K.tf !== 'D' || first) setChartData(first);
+    applyTick();
+  } catch (e) { if (!K.bars.length) $('#kAsof').textContent = 'K 線載入失敗：' + e.message; }
+  finally { klineBusy = false; }
+}
+
+let tickBusy = false;
+async function pollTick() {
+  if (tickBusy || document.hidden || !S.eod) return;
+  tickBusy = true;
+  try {
+    const j = await (await fetch('/api/tick')).json();
+    if (j.error) throw new Error(j.error);
+    const p = S.tick;
+    j.at = Date.now(); j.fresh = j.now - j.t < 180; // 3 分鐘內有成交才算盤中
+    j.dv = p && p.id === j.id && j.vol >= p.vol ? (p.dv || 0) + j.vol - p.vol : 0;
+    S.tick = j;
+    if (S.tab === 'chart') { applyTick(); render(); }
+  } catch (e) { /* 下一輪再試 */ } finally { tickBusy = false; }
+}
+
+function renderChart(m) {
+  if (!K.chart && !initChart()) return;
+  K.m = m; K.lv = levels(m);
+  const on = K.lv.filter(l => K.layers[l.g]);
+  const sig = S.code + '|' + on.map(l => l.title + l.price).join(',');
+  if (sig !== K.sig) { // 價位有變才重畫橫線
+    K.sig = sig;
+    K.lines.forEach(l => K.candle.removePriceLine(l)); K.lines = [];
+    for (const l of mergeLevels(on, '／')) K.lines.push(K.candle.createPriceLine({
+      price: l.price, color: cssv(l.c), lineWidth: l.main && l.g !== 'sd' ? 2 : 1,
+      lineStyle: l.g === 'sd' ? 1 : l.g === 'pain' ? 2 : l.main ? 0 : 3, axisLabelVisible: true, title: l.title }));
+  }
+  K.prof.rows = m.rows.filter(r => r.coi || r.poi); K.prof.F = m.F; K.prof.on = K.layers.prof;
+  if (K.prof.req) K.prof.req();
+  if (!K.bars.length && K.tf !== 'D') loadKline();
+
+  const t = S.tick, pct = m.ref ? m.chg / m.ref * 100 : 0;
+  $('#kQuote').innerHTML = `<span>${t ? '台指期近月' : m.futName}</span><b class="${cls(m.chg)}">${fmt(m.F)}</b>` +
+    `<span class="chg ${cls(m.chg)}">${sgn(m.chg)}（${sgn(pct, 2)}%）</span>` +
+    (t ? `<span>${t.source} · ${t.time.slice(11)}${t.fresh ? '' : '（非交易時段）'}</span>` : '');
+  $('#kAsof').textContent = `${S.code}｜${m.c.label} · OI ${S.eod.asof} 盤後`;
+  $('#kLegend').innerHTML = `<span><i style="background:var(--call)"></i>Call 未平倉（壓力）</span><span><i style="background:var(--put)"></i>Put 未平倉（支撐）</span>` +
+    `<span><i style="background:var(--accent)"></i>最大痛點</span><span><i style="background:var(--blue)"></i>預期波動 ±1σ</span><span>右側橫條＝各履約價未平倉口數</span>`;
+  const rowsL = [...K.lv, { now: true, price: m.F, title: '現價', c: '--text' }].sort((a, b) => b.price - a.price);
+  $('#kLevels').innerHTML = rowsL.map(l => l.now
+    ? `<div class="klv now"><span class="t">現價</span><b>${fmt(l.price)}</b><span class="d"></span></div>`
+    : `<div class="klv" style="--c:var(${l.c})"><span class="t">${l.title}</span><b>${fmt(l.price)}</b><span class="d ${cls(l.price - m.F)}">${sgn(l.price - m.F)} 點</span>` +
+      `<span class="o">${l.desc}${l.oi ? ` · ${fmt(l.oi)} 口（${sgn(l.doi)}）` : ''}</span></div>`).join('');
+  $('#kNote').textContent = `K 線：台指期近月 1 分 K（${K.src || '載入中'}），最新價每 3 秒更新；籌碼價位取自所選合約 ${S.code} 的盤後未平倉，切換右上角合約可看不同結算日的佈局。`;
+}
+
+function pineScript(m) {
+  const col = { '--call': 'color.red', '--put': 'color.teal', '--accent': 'color.orange', '--blue': 'color.blue' };
+  const body = mergeLevels(levels(m), '/').sort((a, b) => b.price - a.price).map(l =>
+    `hline(${l.price}, "${l.title.replace('−', '-')}${l.oi ? ' ' + l.oi + '口' : ''}", color=${col[l.c]}, linestyle=hline.style_${l.g === 'sd' ? 'dotted' : l.main && l.g !== 'pain' ? 'solid' : 'dashed'}, linewidth=${l.main && l.g !== 'sd' ? 2 : 1})`);
+  return `//@version=6\n// 期權羅盤：台指選擇權籌碼位置｜合約 ${S.code}｜OI 資料日 ${S.eod.asof}\n// 套用在台指期圖表（例如 TAIFEX:TXF1!）；價位每日盤後更新，請重新複製。\n` +
+    `indicator("期權羅盤 籌碼位置 ${S.code}", overlay=true)\n` + body.join('\n') + '\n';
+}
+
+async function copyPine() {
+  const txt = pineScript(model()), b = $('#kPine');
+  try { await navigator.clipboard.writeText(txt); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  b.textContent = '已複製 ✓'; setTimeout(() => b.textContent = '複製 Pine Script', 1800);
+}
+
 /* ---------- 主流程 ---------- */
 function render() {
   if (!S.eod) return;
   const m = model();
-  ({ overview: renderOverview, chips: renderChips, settle: renderSettle, rent: renderRent, inst: renderInst, about: () => {} })[S.tab](m);
+  ({ chart: renderChart, overview: renderOverview, chips: renderChips, settle: renderSettle, rent: renderRent, inst: renderInst, about: () => {} })[S.tab](m);
   $('#footAsof').textContent = `未平倉資料日 ${S.eod.asof}`;
 }
 
@@ -363,7 +611,7 @@ async function loadEod(first) {
     $('#loading').hidden = true;
     document.querySelectorAll('.tab').forEach(t => t.hidden = t.id !== S.tab);
     render();
-    if (first) pollLive();
+    if (first) { pollLive(); pollTick(); loadKline(); }
   } catch (e) {
     if (first) { const l = $('#loading'); l.classList.add('err'); l.textContent = '資料載入失敗：' + e.message + '（請稍後重新整理）'; }
   }
@@ -393,6 +641,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#theme').onclick = () => {
     const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch (e) {}
+    themeChart(); render();
   };
   $('#tabs').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -400,6 +649,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
     document.querySelectorAll('.tab').forEach(t => t.hidden = t.id !== S.tab);
     render();
+    if (S.tab === 'chart') loadKline();
   };
   const seg = (id, key, attr, num) => $(id).onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -412,8 +662,22 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#settleSlider').oninput = render;
   ['#rPut', '#rCall', '#rWing', '#rLots'].forEach(id => $(id).addEventListener('change', render));
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollLive(); pollTick(); loadKline(); } });
+  $('#kTf').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    K.tf = b.dataset.tf === 'D' ? 'D' : +b.dataset.tf;
+    $('#kTf').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    setChartData(true);
+  };
+  $('#kLayers').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    K.layers[b.dataset.l] = b.classList.toggle('on'); K.sig = ''; render();
+    if (K.chart) K.chart.priceScale('right').applyOptions({ autoScale: true });
+  };
+  $('#kPine').onclick = copyPine;
   loadEod(true);
+  setInterval(pollTick, 3000);
+  setInterval(loadKline, 30000);
   setInterval(pollLive, 15000);
   setInterval(() => loadEod(false), 10 * 60 * 1000);
 });

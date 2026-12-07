@@ -149,6 +149,25 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; }
 .chart text { fill: var(--muted); font-size: 11px; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 
+/* TradingView 走勢圖 */
+.kstrip { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.kquote { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.kquote b { font-size: 24px; line-height: 1.1; }
+.kquote .chg { font-size: 14px; font-weight: 600; }
+.klayers { display: flex; gap: 6px; flex-wrap: wrap; }
+.klayers button { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 4px 11px; font-size: 12px; color: var(--muted); cursor: pointer; min-height: 28px; }
+.klayers button.on { background: var(--panel2); color: var(--text); border-color: var(--muted); }
+.tvwrap { position: relative; }
+.tvchart { width: 100%; height: 540px; }
+.kohlc { position: absolute; left: 8px; top: 6px; z-index: 3; font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; }
+.kohlc span { margin-right: 8px; }
+.klevels { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.klv { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: baseline; background: var(--panel2); border-radius: 8px; padding: 8px 10px; border-left: 3px solid var(--c); }
+.klv.now { background: none; border: 1px dashed var(--muted); border-left: 3px solid var(--text); }
+.klv .t { font-size: 12px; color: var(--muted); } .klv b { font-size: 15px; } .klv .d { font-size: 12px; text-align: right; }
+.klv .o { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
+.btn.ghost { background: none; color: var(--text); border: 1px solid var(--line); font-weight: 500; }
+
 .slider { width: 100%; accent-color: var(--accent); height: 32px; }
 .settleout { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .form { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
@@ -174,4 +193,5 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 10px
   .bfhead, .bf { grid-template-columns: 1fr 58px 1fr; }
   .butterfly { --bs: .55; } .bf .n { padding: 0 4px; font-size: 11px; }
   .chart { height: 240px; }
+  .tvchart { height: 420px; }
 }
