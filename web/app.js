@@ -430,7 +430,7 @@ function themeChart() {
 
 function initChart() {
   const LC = window.LightweightCharts, el = $('#tvchart');
-  if (!LC) { el.innerHTML = '<p class="note">圖表元件載入失敗（無法連線到 unpkg.com），請檢查網路後重新整理。</p>'; return false; }
+  if (!LC) { el.innerHTML = '<p class="note">圖表元件載入失敗，請重新整理頁面。</p>'; return false; }
   K.chart = LC.createChart(el, {
     autoSize: true, crosshair: { mode: LC.CrosshairMode.Normal },
     localization: { locale: 'zh-TW', priceFormatter: p => fmt(p) },
