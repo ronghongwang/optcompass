@@ -466,7 +466,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=WEB, **kw)
 
     def log_message(self, fmt, *args):
-        if "/api/" in (args[0] if args else ""):
+        if "/api/" in str(args[0] if args else ""):  # 404 時 args[0] 是狀態碼而非字串
             return
         super().log_message(fmt, *args)
 
