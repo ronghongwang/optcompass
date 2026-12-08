@@ -1,0 +1,666 @@
+'use strict';
+/* TradingView 式工作區：歷史牆位階梯線、驗證與事件標記、盤中籌碼副圖、右側面板、繪圖工具、驗證統計頁、QFR 趨勢偵測圖層。
+   依賴 app.js 的全域：S、K、$、fmt、sgn、cls、cssv、rgba、render、chartBars、setChartData。 */
+(function () {
+  const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const opt = Object.assign({ hist: true, verdict: true, events: true, flow: true, side: true, metric: 'net', tab: 'levels',
+                              qfr: true, qfrLine: true, qfrRange: true, qfrBrk: true, qfrZone: true, qfrRev: false }, load('ws.opt') || {});
+  const W = window.WS = { hist: null, flow: null, old: [], more: true, busy: false, times: [], s: {}, mk: null, fmap: new Map(),
+                          tool: null, anchor: null, lines: load('ws.lines') || [], lineObjs: [], evFilter: 'all', code: null, rows: null, sig: {}, opt };
+
+  const dts = d => Date.parse(d + 'T00:00:00Z') / 1000;
+  const md = d => d.slice(5).replace('-', '/');
+  const hm = ts => new Date(ts * 1000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+  // 所屬交易日（14:30 之後算下一個交易日，跳過週末），回傳該日 00:00 的秒數
+  const tdateTs = ts => { let d = Math.floor(ts / 86400); if (ts - d * 86400 >= 870 * 60) d++; while ((d + 4) % 7 === 6 || (d + 4) % 7 === 0) d++; return d * 86400; };
+  const bucket = ts => { // 與 app.js aggregate() 相同的分 K 歸併規則
+    if (K.tf === 'D') return tdateTs(ts);
+    const day = Math.floor(ts / 86400) * 86400, m = (ts - day) / 60, base = m >= 525 && m < 825 ? 525 : 0;
+    return day + (base + Math.floor((m - base) / K.tf) * K.tf) * 60;
+  };
+  const lastLE = (arr, v, key) => { // 最後一個 ≤ v 的索引
+    let lo = 0, hi = arr.length - 1, r = -1;
+    while (lo <= hi) { const mid = lo + hi >> 1; if ((key ? arr[mid][key] : arr[mid]) <= v) { r = mid; lo = mid + 1; } else hi = mid - 1; }
+    return r;
+  };
+  const fam = () => S.code && S.code.length === 6 ? 'month' : 'front';
+  const famName = () => fam() === 'month' ? '月選' : '最近結算';
+  const kindName = c => !c[6] ? '月選' : c[6] === 'W' ? '週三選' : '週五選';
+  const set = (sel, html) => { const el = $(sel); if (el && el.__h !== html) { el.innerHTML = html; el.__h = html; } };
+
+  // 目前合約家族（月選／最近結算）的逐日牆位，from＝該日盤後起算點（15:00 夜盤開盤）
+  function famRows() {
+    if (!W.hist) return [];
+    const key = fam() + W.hist.n;
+    if (W.rowsKey !== key) {
+      W.rows = W.hist.levels.filter(l => l[fam()]).map(l => ({ ...l, from: dts(l.date) + 15 * 3600 }));
+      W.codes = new Set(W.rows.map(l => l.code)); W.rowsKey = key;
+    }
+    return W.rows;
+  }
+  function levelAt(t) {
+    const rows = famRows(), i = lastLE(rows, K.tf === 'D' ? t + 9 * 3600 : t, 'from');
+    return i < 0 ? null : rows[i];
+  }
+
+  /* ---------- QFR 趨勢偵測 ----------
+     所有計算都在後端；這裡只把 /api/qfr 回傳的狀態畫出來：
+     趨勢線（後端開放時）、前段關鍵高低點、底部的趨勢方向色帶、突破標籤、價格位置底色、逆向穿越背景、狀態卡。 */
+  const QCOL = '#a78bfa';
+  const MSN = ['結構尚未成形', '區間震盪', '多方趨勢', '空方趨勢'], MSI = { UNKNOWN: 0, RANGE: 1, TREND_UP: 2, TREND_DOWN: 3 };
+  const MSC = ['', 'acc', 'up', 'down'];
+  const DIRN = { BULL: '偏多', BEAR: '偏空' }, BRKN = { NONE: '未突破', UP: '向上突破', DOWN: '向下突破' };
+  const ZONEI = { UNDER_LEVEL_1: 0, LEVEL_1_TO_2: 1, LEVEL_2_TO_3: 2, OVER_LEVEL_3: 3 };
+  const tfName = () => K.tf === 'D' ? '日 K' : K.tf + ' 分 K';
+  const qOk = () => W.qfr && W.qfr.tf === String(K.tf) ? W.qfr : null;
+  const qRow = t => { const Q = qOk(); if (!Q) return null; const i = lastLE(Q.times, t); return i < 0 ? null : Q.bars[i]; };
+  const zoneName = (z, L) => { const f = v => String(+(+v).toFixed(2)); return [`${f(L[0])}% 以下`, `${f(L[0])}%～${f(L[1])}%`, `${f(L[1])}%～${f(L[2])}%`, `${f(L[2])}% 以上`][typeof z === 'number' ? z : ZONEI[z]] || '—'; };
+  const qVal = v => ({ UNKNOWN: '—', RANGE: '區間震盪', TREND_UP: '多方趨勢', TREND_DOWN: '空方趨勢', BULL: '偏多', BEAR: '偏空',
+                       NONE: '未突破', UP: '向上突破', DOWN: '向下突破' }[v] || (qOk() ? zoneName(v, qOk().position_levels) : v));
+  const QEV = { MARKET_STATE_CHANGE: '市場狀態', TREND_DIRECTION_CHANGE: '趨勢方向', BREAKOUT_STATE_CHANGE: '突破狀態',
+                EXTREME_POSITION_ENTER: '價格位置', EXTREME_POSITION_EXIT: '價格位置' };
+  const brkText = s => s.breakout_state === 'NONE' ? '' :
+    `已突破 ${s.bars_since_breakout} 根 K` + (s.breakout_distance_pct == null ? '' : `・突破後 ${sgn(s.breakout_distance_pct, 1)}%`);
+
+  // 背景圖層：價格位置區間底色（離趨勢基準越遠越深）、逆向穿越提示
+  class QBg {
+    attached(p) { this.req = p.requestUpdate; }
+    detached() { this.req = null; }
+    updateAllViews() {}
+    paneViews() {
+      const self = this;
+      return [{ zOrder: () => 'bottom', renderer: () => ({ draw: t => t.useMediaCoordinateSpace(s => self.draw(s.context, s.mediaSize)) }) }];
+    }
+    draw(ctx, size) {
+      const D = W.data, Q = opt.qfr ? qOk() : null;
+      if (!Q || !D || !D.length || !(opt.qfrZone || opt.qfrRev)) return;
+      const ts = K.chart.timeScale(), vr = ts.getVisibleLogicalRange(); if (!vr) return;
+      const half = ts.options().barSpacing / 2, a = Math.max(0, Math.floor(vr.from)), b = Math.min(D.length - 1, Math.ceil(vr.to));
+      const band = (i, j, color) => {
+        const x0 = ts.logicalToCoordinate(i), x1 = ts.logicalToCoordinate(j); if (x0 == null || x1 == null) return;
+        ctx.fillStyle = color; ctx.fillRect(x0 - half, 0, x1 - x0 + half * 2, size.height);
+      };
+      if (opt.qfrZone) {
+        let from = a, z = 0;
+        for (let i = a; i <= b + 1; i++) {
+          const r = i <= b ? qRow(D[i].time) : null, zi = r ? r[5] : 0;
+          if (zi !== z) { if (z > 0) band(from, i - 1, rgba(QCOL, [0, .07, .14, .22][z])); from = i; z = zi; }
+        }
+      }
+      if (opt.qfrRev) for (let i = a; i <= b; i++) if (Q.rev.has(D[i].time)) band(i, i, rgba(cssv('--blue'), .3));
+    }
+  }
+
+  function setQfr() {
+    const Q = opt.qfr ? qOk() : null, D = W.data || [];
+    if (W.bg && W.bg.req) W.bg.req();
+    if (!Q || !D.length) { W.s.qh.setData([]); W.s.ql.setData([]); W.s.qd.setData([]); W.s.qt.setData([]); return; }
+    const call = rgba(cssv('--up'), .85), put = rgba(cssv('--down'), .85), hi = [], lo = [], dir = [];
+    let p = null;
+    for (const b of D) {
+      const t = b.time, r = qRow(t);
+      // 價位改變的那一根把連接線設為透明，只留水平線段
+      const pt = k => !r || r[k] == null || !opt.qfrRange ? { time: t } : p && p[k] != null && p[k] !== r[k] ? { time: t, value: r[k], color: 'transparent' } : { time: t, value: r[k] };
+      hi.push(pt(3)); lo.push(pt(4));
+      if (r && r[2]) dir.push({ time: t, value: .5, color: r[2] === 1 ? call : put });
+      p = r;
+    }
+    W.s.qh.setData(hi); W.s.ql.setData(lo); W.s.qd.setData(dir);
+    // 趨勢線：後端有開放可畫圖數值時才有資料；只畫線，不顯示名稱與數值
+    const line = [];
+    if (opt.qfrLine && Q.line) for (const b of D) {
+      const v = Q.line.get(b.time), r = v == null ? null : qRow(b.time);
+      if (r) line.push({ time: b.time, value: v, color: r[2] === 1 ? cssv('--up') : cssv('--down') });
+    }
+    W.s.qt.setData(line);
+  }
+
+  function renderQfr() {
+    const Q = qOk(), s = Q && Q.state;
+    if (!opt.qfr) return set('#wsQfrCard', '');
+    if (!Q) return set('#wsQfrCard', `<h4>QFR 趨勢偵測・${tfName()}</h4><p>載入中…</p>`);
+    if (!s || !s.trend_direction) return set('#wsQfrCard', `<h4>QFR 趨勢偵測・${tfName()}</h4><p>歷史 K 棒不足，尚未完成初始化。</p>`);
+    const ms = MSI[s.market_state], bull = s.trend_direction === 'BULL', L = Q.position_levels;
+    const row = (k, v, sub) => `<div class="vrow"><span>${k}</span><span class="qv">${v}${sub ? `<small>${sub}</small>` : ''}</span></div>`;
+    const range = s.range_high == null || s.range_low == null ? '前段高低點尚未成形' :
+      `${fmt(s.range_low)} ～ ${fmt(s.range_high)}・寬度 ${fmt(s.range_width_pct, 1)}%` +
+      (s.distance_from_range_pct == null ? '' : `・已離開區間 ${ms === 2 ? '+' : ''}${fmt(s.distance_from_range_pct, 1)}%`);
+    const evs = Q.events.slice(-6).reverse();
+    set('#wsQfrCard', `<h4>QFR 趨勢偵測・${tfName()}<small>截至 ${K.tf === 'D' ? md(new Date(s.timestamp * 1000).toISOString().slice(0, 10)) : hm(s.timestamp)} 收 K</small></h4>` +
+      row('市場狀態', `<b class="qb ${MSC[ms]}">${ms ? MSN[ms] : '—'}</b>`, ms ? '' : MSN[0]) +
+      row('趨勢方向', `<b class="qb ${bull ? 'up' : 'down'}">${DIRN[s.trend_direction]}</b>`) +
+      row('突破狀態', `<b class="qb ${s.breakout_state === 'UP' ? 'up' : s.breakout_state === 'DOWN' ? 'down' : ''}">${BRKN[s.breakout_state]}</b>`, brkText(s)) +
+      row('價格位置', `<b class="qb ${s.price_position_zone === 'OVER_LEVEL_3' ? 'acc' : ''}">${zoneName(s.price_position_zone, L)}</b>`,
+        s.price_position_direction === 'ABOVE' ? '偏上方' : '偏下方') +
+      row('區間資訊', '', range) +
+      (evs.length ? `<h4 class="qh">最近狀態改變<small>只在 K 棒收完後判定</small></h4><div class="ws-list qev">` +
+        evs.map(e => `<button data-ts="${e.timestamp}"><span class="h"><span>${K.tf === 'D' ? md(new Date(e.timestamp * 1000).toISOString().slice(0, 10)) : hm(e.timestamp)}</span>` +
+          `<span class="vb">${QEV[e.eventType]}</span></span><span class="t">${qVal(e.previousValue)} → ${qVal(e.currentValue)}</span></button>`).join('') + '</div>' : ''));
+  }
+
+  /* ---------- 圖表圖層 ---------- */
+  const RES = { held: ['守', '守住'], fake: ['假', '假突破'], broken: ['失', '失守'], untested: ['', '未測試'], na: ['', '已越過'],
+                toward: ['', '往痛點靠近'], away: ['', '遠離痛點'], pinned: ['', '釘在痛點'] };
+  const LIVE = { held: '觸及・守住中', fake: '曾穿越・已拉回', broken: '目前越過牆位', untested: '尚未觸及', na: '開盤前已越過',
+                 toward: '往痛點靠近中', away: '遠離痛點中', pinned: '貼著痛點' };
+  const EV = { shift: '牆位移動', build: '大量建倉', unwind: '牆位減倉', react: '失守後反應', settle: '結算', inst: '外資期貨',
+               touch: '觸及牆位', break: '突破牆位', defense: '牆前防守', flow: '盤中爆量' };
+  const EVS = { shift: '牆移', build: '建倉', unwind: '減倉', react: '反應', settle: '結算', inst: '外資', touch: '觸牆', break: '穿牆', defense: '防守', flow: '爆量' };
+  const evName = e => EV[e.type.split('_')[0]] || e.type;
+  const evOn = e => e.code === 'TX' || W.codes.has(e.code);
+
+  W.onInit = () => {
+    const LC = LightweightCharts;
+    const line = () => K.chart.addSeries(LC.LineSeries, {
+      lineType: LC.LineType.WithSteps, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      priceFormat: { type: 'price', precision: 0, minMove: 1 }, autoscaleInfoProvider: orig => K.layers.fit ? orig() : null });
+    W.s.cw = line(); W.s.pw = line(); W.s.pain = line();
+    const qline = title => K.chart.addSeries(LC.LineSeries, { lineType: LC.LineType.WithSteps, lineWidth: 2, lineStyle: 2, color: QCOL, title,
+      priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false,
+      priceFormat: { type: 'price', precision: 0, minMove: 1 }, autoscaleInfoProvider: () => null });
+    W.s.qh = qline('前段關鍵高點'); W.s.ql = qline('前段關鍵低點');
+    W.s.qt = K.chart.addSeries(LC.LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      autoscaleInfoProvider: () => null });
+    W.bg = new QBg(); K.candle.attachPrimitive(W.bg);
+    // 趨勢方向色帶：固定高度的粗線，貼在主圖底部，顏色＝偏多／偏空
+    W.s.qd = K.chart.addSeries(LC.LineSeries, { priceScaleId: 'qfrdir', lineWidth: 4, priceLineVisible: false, lastValueVisible: false,
+      crosshairMarkerVisible: false, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }) });
+    K.chart.priceScale('qfrdir').applyOptions({ scaleMargins: { top: .975, bottom: 0 } });
+    W.mk = LC.createSeriesMarkers(K.candle, []);
+    K.chart.subscribeCrosshairMove(onMove);
+    K.chart.subscribeClick(onClick);
+    K.chart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && r.from < 30 && K.tf !== 'D' && K.bars.length) loadOlder(); });
+    W.theme(); drawLines();
+  };
+
+  W.theme = () => {
+    if (!W.s.cw) return;
+    W.s.cw.applyOptions({ color: rgba(cssv('--call'), .75) }); W.s.pw.applyOptions({ color: rgba(cssv('--put'), .75) });
+    W.s.pain.applyOptions({ color: rgba(cssv('--accent'), .75), lineStyle: 2 });
+    if (W.s.fc) W.s.fc.applyOptions({ color: cssv('--accent') });
+    K.chart.applyOptions({ layout: { panes: { separatorColor: cssv('--line') } } });
+    if (W.times.length) { setQfr(); setMarkers(); setFlow(); drawLines(); legend(W.hoverT); }
+  };
+
+  W.onData = data => {
+    if (!W.s.cw) return;
+    W.data = data; W.times = data.map(b => b.time); W.tset = new Set(W.times);
+    const pts = { cw: [], pw: [], pain: [] }; let prev = null;
+    for (const t of W.times) {
+      const l = opt.hist ? levelAt(t) : null;
+      // 價位改變的那一根把連接線設為透明，只留水平線段，避免換約時出現長長的直線
+      for (const k in pts) pts[k].push(!l ? { time: t } : prev && prev[k] !== l[k] ? { time: t, value: l[k], color: 'transparent' } : { time: t, value: l[k] });
+      prev = l;
+    }
+    for (const k in pts) W.s[k].setData(pts[k]);
+    if (!qOk()) loadQfr();
+    setQfr(); setMarkers(); setFlow(); legend(W.hoverT);
+  };
+
+  W.onBar = b => {
+    if (!W.s.cw || !W.times.length) return;
+    const D = W.data, n = D.length, isNew = b.time > W.times[W.times.length - 1];
+    if (isNew) D.push(b); else if (D[n - 1].time === b.time) D[n - 1] = b;
+    if (W.hoverT == null) legend();
+    if (!isNew) return;
+    W.times.push(b.time); W.tset.add(b.time);
+    const l = opt.hist ? levelAt(b.time) : null;
+    if (l) for (const k of ['cw', 'pw', 'pain']) W.s[k].update({ time: b.time, value: l[k] });
+    const r = opt.qfr ? qRow(b.time) : null; // 尚未收完的 K 沿用最後一根已確認的狀態
+    if (r) {
+      if (opt.qfrRange && r[3] != null) W.s.qh.update({ time: b.time, value: r[3] });
+      if (opt.qfrRange && r[4] != null) W.s.ql.update({ time: b.time, value: r[4] });
+      if (r[2]) W.s.qd.update({ time: b.time, value: .5, color: rgba(cssv(r[2] === 1 ? '--up' : '--down'), .85) });
+    }
+  };
+
+  W.mergeBars = nb => {
+    if (!nb.length) return W.old;
+    W.old = W.old.filter(b => b[0] < nb[0][0]);
+    return W.old.concat(nb);
+  };
+
+  function snap(ts) { const i = lastLE(W.times, bucket(ts)); return i < 0 ? null : W.times[i]; }
+
+  function setMarkers() {
+    if (!W.mk) return;
+    const out = [], rows = famRows();
+    if (W.hist && W.times.length) {
+      const t0 = W.times[0], call = cssv('--call'), put = cssv('--put'), acc = cssv('--accent'), blue = cssv('--blue'), mut = cssv('--muted');
+      if (opt.verdict) {
+        const keys = new Set(rows.map(l => l.date + l.code));
+        for (const v of W.hist.verdicts) {
+          if (!v.touch || !RES[v.result][0] || !keys.has(v.date + v.code) || v.touch < t0) continue;
+          const t = snap(v.touch); if (t == null) continue;
+          const cw = v.kind === 'cw';
+          out.push({ time: t, id: 'v' + v.touch, position: cw ? 'aboveBar' : 'belowBar', text: RES[v.result][0],
+                     shape: v.result === 'broken' ? (cw ? 'arrowUp' : 'arrowDown') : 'circle',
+                     color: v.result === 'held' ? acc : v.result === 'fake' ? blue : (cw ? call : put) });
+        }
+      }
+      if (opt.events) {
+        const by = new Map();
+        for (const e of W.hist.events) {
+          if (!evOn(e) || e.ts < t0) continue;
+          const t = snap(e.ts); if (t == null) continue;
+          const a = by.get(t) || { n: 0, bias: 0, e }; a.n++; a.bias += e.bias; by.set(t, a);
+        }
+        for (const [t, a] of by) out.push({ time: t, id: 'e' + t, position: 'belowBar', shape: 'square',
+          color: a.bias > 0 ? cssv('--up') : a.bias < 0 ? cssv('--down') : mut, text: a.n > 1 ? '事件×' + a.n : EVS[a.e.type.split('_')[0]] || '事件' });
+      }
+    }
+    const Q = opt.qfr ? qOk() : null;
+    if (Q && W.tset) {
+      const call = cssv('--up'), put = cssv('--down');
+      if (opt.qfrBrk) for (const [t, d] of Q.breakouts) if (W.tset.has(t)) {
+        const upw = d === 'UP';
+        out.push({ time: t, id: 'q' + t, position: upw ? 'belowBar' : 'aboveBar', shape: upw ? 'arrowUp' : 'arrowDown', color: upw ? call : put, text: upw ? '向上突破' : '向下突破' });
+      }
+    }
+    out.sort((a, b) => a.time - b.time);
+    W.mk.setMarkers(out);
+  }
+
+  /* ---------- 盤中籌碼副圖 ---------- */
+  const METRIC = { net: ['多空力道', '口', r => r[5] - r[6]], vol: ['C−P 成交量', '口', r => r[1] - r[2]], prem: ['權利金流向', '萬元', r => (r[3] - r[4]) * 50 / 1e4] };
+  function setFlow() {
+    const LC = LightweightCharts, rows = W.flow && W.flow.code === S.code ? W.flow.rows : [];
+    const on = opt.flow && rows.length > 0;
+    if (on && !W.s.fh) {
+      W.s.fh = K.chart.addSeries(LC.HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1);
+      W.s.fc = K.chart.addSeries(LC.LineSeries, { priceScaleId: 'left', lineWidth: 2, color: cssv('--accent'), priceLineVisible: false,
+                                                 lastValueVisible: false, crosshairMarkerVisible: false }, 1);
+      const p = K.chart.panes()[1]; if (p) p.setHeight(Math.max(110, Math.round($('#tvchart').clientHeight * .22)));
+    }
+    if (!on) {
+      if (W.s.fh) { K.chart.removeSeries(W.s.fh); K.chart.removeSeries(W.s.fc); W.s.fh = W.s.fc = null; }
+      W.fmap = new Map(); return;
+    }
+    const f = METRIC[opt.metric][2], acc = new Map();
+    for (const r of rows) { const t = bucket(r[0]); if (W.tset.has(t)) acc.set(t, (acc.get(t) || 0) + f(r)); }
+    const call = rgba(cssv('--up'), .6), put = rgba(cssv('--down'), .6), hist = [], cum = [];
+    let day = null, c = 0; W.fmap = new Map();
+    for (const t of [...acc.keys()].sort((a, b) => a - b)) {
+      const v = acc.get(t), d = tdateTs(t);
+      if (d !== day) { day = d; c = 0; }
+      c += v;
+      hist.push({ time: t, value: v, color: v >= 0 ? call : put }); cum.push({ time: t, value: c });
+      W.fmap.set(t, [v, c]);
+    }
+    W.s.fh.setData(hist); W.s.fc.setData(cum);
+  }
+
+  /* ---------- 圖例、量測、點選 ---------- */
+  function legend(t) {
+    const D = W.data || []; if (!D.length) return;
+    let i = t == null ? D.length - 1 : lastLE(D, t, 'time'); if (i < 0) i = D.length - 1;
+    const b = D[i], pb = D[i - 1], chg = pb ? b.close - pb.close : 0, c = cls(b.close - b.open);
+    const eye = (k, name) => `<button class="eye" data-eye="${k}" title="${opt[k] ? '隱藏' : '顯示'}${name}" aria-label="${opt[k] ? '隱藏' : '顯示'}${name}">${opt[k] ? '◉' : '○'}</button>`;
+    let h = `<div class="lg main"><span class="nm">台指期近月 · ${K.tf === 'D' ? '日' : K.tf + ' 分'} · TAIFEX</span>` +
+      `<span class="${c}">開=${fmt(b.open)} 高=${fmt(b.high)} 低=${fmt(b.low)} 收=${fmt(b.close)} ${sgn(chg)}（${sgn(pb ? chg / pb.close * 100 : 0, 2)}%）</span></div>`;
+    const Q = qOk(), r = Q && qRow(b.time), qs = Q && Q.state, latest = i === D.length - 1;
+    h += `<div class="lg ${opt.qfr ? '' : 'off'}">${eye('qfr', ' QFR 趨勢偵測')}<span class="nm">QFR 趨勢偵測</span>` +
+      (!opt.qfr ? '' : !Q ? '<span>載入中…</span>' : !r ? '<span>K 棒不足，尚未完成初始化</span>' :
+        `<b class="${MSC[r[1]]}">${MSN[r[1]]}</b><span>趨勢方向 <b class="${r[2] === 1 ? 'up' : 'down'}">${r[2] === 1 ? '偏多' : '偏空'}</b></span>` +
+        (r[3] != null && r[4] != null ? `<span><i class="sw" style="background:${QCOL}"></i>區間 ${fmt(r[4])}～${fmt(r[3])}</span>` : '') +
+        `<span>${['', '未突破', '向上突破', '向下突破'][r[1]]}${latest && qs && qs.breakout_state !== 'NONE' && qs.bars_since_breakout != null ? '・' + brkText(qs) : ''}</span>` +
+        `<span>價格位置 ${zoneName(r[5], Q.position_levels)}</span>` + (Q.rev.has(b.time) ? '<span class="acc">逆向穿越</span>' : '')) + '</div>';
+    const l = opt.hist ? levelAt(b.time) : null;
+    h += `<div class="lg ${opt.hist ? '' : 'off'}">${eye('hist', '歷史牆位')}<span class="nm">選擇權籌碼${l ? ` ${md(l.date)} 盤後・${kindName(l.code)}` : ''}</span>` +
+      (l ? `<span class="cc">Call 牆（壓力）${fmt(l.cw)}</span><span class="cp">Put 牆（支撐）${fmt(l.pw)}</span><span class="acc">最大痛點 ${fmt(l.pain)}</span>` : '') + '</div>';
+    const f = W.fmap.get(b.time), m = METRIC[opt.metric];
+    h += `<div class="lg ${opt.flow ? '' : 'off'}">${eye('flow', '盤中籌碼副圖')}<span class="nm">盤中籌碼 ${m[0]}</span>` +
+      (f ? `<span><b class="${cls(f[0])}">${sgn(f[0])}</b> ${m[1]}</span><span>當日累計 <b class="${cls(f[1])}">${sgn(f[1])}</b></span>` : '') + '</div>';
+    set('#wsLegend', h);
+  }
+
+  function onMove(p) {
+    W.hoverT = p && p.time != null ? p.time : null; legend(W.hoverT);
+    const tip = $('#wsTip');
+    if (W.tool !== 'measure' || !W.anchor || W.anchor.done || !p || !p.point) return;
+    const price = K.candle.coordinateToPrice(p.point.y); if (price == null) return;
+    const d = price - W.anchor.price, n = p.logical != null && W.anchor.logical != null ? Math.round(p.logical - W.anchor.logical) : null;
+    tip.hidden = false;
+    tip.innerHTML = `<b class="${cls(d)}">${sgn(d)} 點（${sgn(d / W.anchor.price * 100, 2)}%）</b>${n == null ? '' : ` · ${Math.abs(n)} 根`} · ${fmt(W.anchor.price)} → ${fmt(price)}`;
+    tip.style.left = Math.min(p.point.x + 14, $('#tvchart').clientWidth - 260) + 'px'; tip.style.top = Math.max(p.point.y - 34, 4) + 'px';
+  }
+
+  function onClick(p) {
+    if (!p || !p.point) return;
+    const price = K.candle.coordinateToPrice(p.point.y);
+    if (W.tool === 'line' && price != null) {
+      W.lines.push(Math.round(price)); save('ws.lines', W.lines); drawLines(); setTool(null); renderUser(); return;
+    }
+    if (W.tool === 'measure' && price != null) {
+      if (!W.anchor) W.anchor = { price, logical: p.logical };
+      else if (!W.anchor.done) W.anchor.done = true;
+      else setTool(null);
+      return;
+    }
+    const id = p.hoveredObjectId;
+    if (typeof id === 'string' && id[0] === 'e') { sideTab('events'); hitEvents(+id.slice(1)); }
+    else if (typeof id === 'string' && id[0] === 'v') sideTab('verify');
+  }
+
+  function setTool(t) {
+    W.tool = W.tool === t ? null : t; W.anchor = null; $('#wsTip').hidden = true;
+    $('#wsLine').classList.toggle('on', W.tool === 'line'); $('#wsMeasure').classList.toggle('on', W.tool === 'measure');
+    document.querySelector('.ws-chart').classList.toggle('tool', !!W.tool);
+  }
+
+  function drawLines() {
+    if (!K.candle) return;
+    W.lineObjs.forEach(l => K.candle.removePriceLine(l));
+    W.lineObjs = W.lines.map(p => K.candle.createPriceLine({ price: p, color: cssv('--text'), lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '自訂' }));
+  }
+  function renderUser() {
+    set('#wsUser', W.lines.map((p, i) => `<button data-i="${i}" title="點一下刪除這條水平線">自訂 ${fmt(p)} ✕</button>`).join(''));
+  }
+
+  /* ---------- 往左捲動載入更早的 K 線、跳到指定時間 ---------- */
+  function loadOlder() { // 同時間只跑一個請求，重複呼叫共用同一個結果
+    if (!W.pending) W.pending = olderOnce().finally(() => { W.pending = null; });
+    return W.pending;
+  }
+  async function olderOnce() {
+    if (!W.more || !K.bars.length) return false;
+    try {
+      const first = K.bars[0][0], j = await (await fetch('/api/kline?before=' + first)).json();
+      if (j.error) throw new Error(j.error);
+      const add = j.bars.filter(b => b[0] < first);
+      W.more = !!j.more && add.length > 0;
+      if (!add.length) return false;
+      const vr = K.chart.timeScale().getVisibleRange();
+      W.old = add.concat(W.old); K.bars = add.concat(K.bars);
+      setChartData(false);
+      if (vr) K.chart.timeScale().setVisibleRange(vr);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  W.goto = async ts => {
+    if (S.tab !== 'chart') document.querySelector('#tabs button[data-tab="chart"]').click();
+    if (!K.chart) return;
+    if (K.tf !== 'D') for (let n = 0; n < 16 && K.bars.length && K.bars[0][0] > ts; n++) if (!await loadOlder()) break;
+    const i = Math.max(0, lastLE(W.times, bucket(ts)));
+    K.chart.timeScale().setVisibleLogicalRange({ from: i - 90, to: i + 60 });
+  };
+
+  /* ---------- 右側面板 ---------- */
+  function sideTab(t) {
+    opt.tab = t; save('ws.opt', opt);
+    document.querySelectorAll('#wsTabs button[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === t));
+    document.querySelectorAll('.ws-pane').forEach(p => p.hidden = p.dataset.s !== t);
+    if (opt.side === false) { opt.side = true; applySide(); }
+  }
+  function applySide() { document.querySelector('.ws-body').classList.toggle('noside', !opt.side); $('#wsSideBtn').classList.toggle('on', !!opt.side); }
+  function hitEvents(t) {
+    let first = null;
+    document.querySelectorAll('#wsEvents button').forEach(b => { const on = +b.dataset.b === t; b.classList.toggle('hit', on); if (on && !first) first = b; });
+    if (first) first.scrollIntoView({ block: 'nearest' });
+  }
+
+  const pct = v => v == null ? '—' : fmt(v * 100, 0) + '%';
+  const statLine = s => !s || !s.tested ? '樣本不足' : `測試 ${s.tested} 次・守住 ${pct(s.held / s.tested)}・假突破 ${pct(s.fake / s.tested)}・失守 ${pct(s.broken / s.tested)}`;
+  const waiting = () => {
+    const st = W.hist && W.hist.state;
+    return `<div class="ws-empty">${!W.hist ? '載入歷史資料中…' : st.err ? '歷史資料更新失敗：' + st.err : `首次啟動正在回補歷史資料：${st.phase}${st.total ? `（${st.done}/${st.total}）` : ''}`}</div>`;
+  };
+
+  // 合約清單（相當於 TradingView 的觀察清單）
+  function renderWatch() {
+    const now = Date.now();
+    set('#wsWatch', '<table class="wl"><thead><tr><th>合約</th><th>結算</th><th>未平倉</th><th title="Put 未平倉 ÷ Call 未平倉">P/C</th></tr></thead><tbody>' +
+      S.eod.contracts.filter(c => Date.parse(c.expiry + 'T13:30:00+08:00') > now - 864e5).map(c => {
+        const co = c.strikes.reduce((a, x) => a + x[1], 0), po = c.total_oi - co, pc = co ? po / co : 0;
+        return `<tr data-code="${c.code}" class="${c.code === S.code ? 'on' : ''}"><td><b>${c.code}</b><small>${kindName(c.code)}</small></td>` +
+          `<td>${md(c.expiry)}</td><td>${fmt(c.total_oi)}</td><td class="${pc > 1 ? 'up' : 'down'}">${fmt(pc * 100, 0)}%</td></tr>`;
+      }).join('') + '</tbody></table>');
+  }
+
+  // 白話解讀：把位置、趨勢、歷史依據、盤中力道、結算各講一句
+  function renderBrief(m) {
+    const F = m.F, cw = m.callWall.k, pw = m.putWall.k, rows = [], H = W.hist && W.hist.state.ready ? W.hist : null;
+    const add = (k, c, main, sub) => rows.push(`<div class="bf-row ${c}"><span class="k">${k}</span><span>${main}${sub ? `<small>${sub}</small>` : ''}</span></div>`);
+    let meter = '';
+    if (F > cw) add('位置', 'bull', `現價 <b>${fmt(F)}</b> 已站上壓力（Call 牆 <b>${fmt(cw)}</b>），高出 ${fmt(F - cw)} 點`, '賣方是認賠回補還是加碼防守，要等盤後未平倉公布才看得出來。');
+    else if (F < pw) add('位置', 'bear', `現價 <b>${fmt(F)}</b> 已跌破支撐（Put 牆 <b>${fmt(pw)}</b>），低了 ${fmt(pw - F)} 點`, '賣方是認賠回補還是加碼防守，要等盤後未平倉公布才看得出來。');
+    else {
+      add('位置', '', `現價 <b>${fmt(F)}</b> 在支撐與壓力之間`, `離下方支撐 ${fmt(F - pw)} 點、離上方壓力 ${fmt(cw - F)} 點。`);
+      meter = `<div class="bf-meter"><div class="tr"></div><div class="px" style="left:${((F - pw) / (cw - pw || 1) * 100).toFixed(1)}%"></div></div>` +
+        `<div class="bf-ends"><span class="cp">支撐 ${fmt(pw)}</span><span class="cc">壓力 ${fmt(cw)}</span></div>`;
+    }
+    const Q = opt.qfr ? qOk() : null, qs = Q && Q.state;
+    if (qs && qs.trend_direction) {
+      const ms = MSI[qs.market_state], bull = qs.trend_direction === 'BULL';
+      const mix = ms === 2 && !bull ? '多方結構，短期轉弱' : ms === 3 && bull ? '空方結構，短期轉強' : ms === 1 ? `區間整理，${bull ? '偏多' : '偏空'}` : ms ? `${MSN[ms]}，${bull ? '偏多' : '偏空'}` : `趨勢方向${bull ? '偏多' : '偏空'}`;
+      add('趨勢', ms === 2 ? 'bull' : ms === 3 ? 'bear' : '', `QFR（${tfName()}）：<b>${mix}</b>`,
+        (qs.breakout_state === 'NONE' ? (qs.range_high != null && qs.range_low != null ? `前段區間 ${fmt(qs.range_low)}～${fmt(qs.range_high)}（寬 ${fmt(qs.range_width_pct, 1)}%）。` : '')
+          : `${BRKN[qs.breakout_state]}，${brkText(qs)}。`) +
+        (qs.price_position_zone === 'OVER_LEVEL_3' ? '價格位置已進入最高區間，乖離偏大。' : ''));
+    }
+    if (H) {
+      const sfx = S.code.length === 6 ? 'M' : 'W', near = cw - F < F - pw ? 'cw' : 'pw', st = H.stats.by[near + sfx];
+      const name = (sfx === 'M' ? '月選' : '週選') + (near === 'cw' ? '壓力' : '支撐');
+      if (st && st.tested) add('依據', '', `較近的是${near === 'cw' ? '壓力' : '支撐'}：這類${name}過去 ${H.params.days} 天被碰到 ${st.tested} 次，守住 <b>${pct(st.held / st.tested)}</b>`,
+        st.tested < 8 ? '樣本很少，只能參考。' : st.held / st.tested < .5 ? '多數時候守不住，碰到時不要預設會反彈。' : '過去多數時候守得住。');
+    }
+    const Fl = W.flow && W.flow.code === S.code && W.flow.strikes.length ? W.flow : null;
+    if (Fl) {
+      const net = Fl.strikes.reduce((a, r) => a + (r[1] === 'C' ? r[4] : -r[4]), 0);
+      add('盤中', net > 0 ? 'bull' : net < 0 ? 'bear' : '', `今天選擇權推估主動買盤偏${net > 0 ? ' Call（偏多）' : net < 0 ? ' Put（偏空）' : '中性'}，多空力道 <b>${sgn(net)}</b> 口`, '由成交價推估，不是交易所公布的數字。');
+    }
+    if (m.days > 0) add('結算', '', `${m.days >= 1 ? fmt(m.days, 1) + ' 天' : fmt(m.days * 24, 1) + ' 小時'}後結算，最大痛點 <b>${fmt(m.pain)}</b> 在現價${m.pain >= F ? '上方' : '下方'} ${fmt(Math.abs(m.pain - F))} 點`,
+      H && H.pain.rate != null ? `過去 ${H.params.days} 天，隔日往痛點靠近的比例是 ${pct(H.pain.rate)}。` : '');
+    set('#wsBrief', `<h4>現在怎麼看<small>${S.code}・資料整理，非投資建議</small></h4>${meter}${rows.join('')}`);
+  }
+
+  function renderSide() {
+    renderUser(); renderWatch(); if (W.m) renderBrief(W.m); renderQfr();
+    if (!W.hist || !W.hist.state.ready) { const w = waiting(); set('#wsNow', w); set('#wsEvents', w); set('#wsVerdicts', w); set('#wsVerSum', ''); renderFlow(); return; }
+    const H = W.hist, sfx = S.code.length === 6 ? 'M' : 'W';
+    // 價位：本盤驗證＋同類牆位歷史表現
+    const mine = H.verdicts.filter(v => v.code === S.code), last = mine.length ? mine[mine.length - 1].date : null;
+    const cur = mine.filter(v => v.date === last);
+    let h = '';
+    if (cur.length) {
+      const live = !cur[0].final;
+      h += `<h4>${live ? '本盤驗證（進行中）' : '最近一次驗證'}・${md(last)} 盤後牆位 → ${md(cur[0].ndate)}</h4>` +
+        cur.map(v => `<div class="vrow"><span>${{ cw: 'Call 牆', pw: 'Put 牆', pain: '最大痛點' }[v.kind]} <b>${fmt(v.level)}</b> <small>起始距離 ${fmt(v.dist0)} 點</small></span>` +
+          `<span class="vb ${v.result}">${live ? LIVE[v.result] : RES[v.result][1]}</span></div>`).join('');
+    } else h += `<p>${S.code} 不在驗證範圍：目前只驗證最近結算的合約與月選。</p>`;
+    h += `<h4 style="margin-top:12px">同類牆位歷史表現・近 ${H.params.days} 天${S.code.length === 6 ? '月選' : '週選'}</h4>` +
+      `<div class="vrow"><span>Call 牆（壓力）</span><small>${statLine(H.stats.by['cw' + sfx])}</small></div>` +
+      `<div class="vrow"><span>Put 牆（支撐）</span><small>${statLine(H.stats.by['pw' + sfx])}</small></div>`;
+    set('#wsNow', h);
+
+    // 事件
+    famRows();
+    const evs = H.events.filter(e => W.evFilter === 'all' || e.src === W.evFilter).slice(-250).reverse();
+    set('#wsEvents', evs.length ? evs.map(e => `<button data-ts="${e.ts}" data-b="${snap(e.ts)}">` +
+      `<span class="h"><span>${hm(e.ts)}</span><span class="vb">${e.src === 'live' ? '盤中' : '盤後'}・${evName(e)}</span>${e.code === 'TX' ? '' : `<span>${e.code}</span>`}</span>` +
+      `<span class="t ${e.bias > 0 ? 'bull' : e.bias < 0 ? 'bear' : ''}">${e.title}</span><span class="d">${e.detail}</span></button>`).join('')
+      : '<div class="ws-empty">目前沒有符合的事件。盤中訊號會在交易時段由採集器即時產生。</div>');
+
+    // 驗證
+    const rows = famRows(), vmap = new Map(H.verdicts.map(v => [v.date + v.code + v.kind, v]));
+    set('#wsVerSum', `<h4>${famName()}合約・近 ${H.params.days} 天</h4>` +
+      `<div class="vrow"><span>Call 牆</span><small>${statLine(H.stats.by['cw' + sfx])}</small></div>` +
+      `<div class="vrow"><span>Put 牆</span><small>${statLine(H.stats.by['pw' + sfx])}</small></div>` +
+      `<div class="vrow"><span>最大痛點</span><small>隔日往痛點靠近 ${pct(H.pain.rate)}（${H.pain.n} 次）</small></div>` +
+      `<button class="btn ghost" id="wsToStats">看完整驗證統計</button>`);
+    const item = (v, name) => v ? `<span>${name} ${fmt(v.level)} <b class="vb ${v.result}">${v.final ? RES[v.result][1] : LIVE[v.result]}</b></span>` : '<span></span>';
+    set('#wsVerdicts', rows.slice().reverse().slice(0, 90).map(l => {
+      const c = vmap.get(l.date + l.code + 'cw'), p = vmap.get(l.date + l.code + 'pw'); if (!c && !p) return '';
+      const ts = (c && c.touch) || (p && p.touch) || l.from;
+      return `<button data-ts="${ts}"><span class="h"><span>${md(l.date)} 盤後 → ${md((c || p).ndate)}</span><span>${kindName(l.code)} ${l.code}</span><span>期貨 ${fmt(l.F)}</span></span>` +
+        `<span class="vd">${item(c, 'Call')}${item(p, 'Put')}</span></button>`;
+    }).join('') || '<div class="ws-empty">尚無驗證紀錄（需要 FINMIND_TOKEN 取得歷史分 K）。</div>');
+    renderFlow();
+  }
+
+  function renderFlow() {
+    const F = W.flow && W.flow.code === S.code ? W.flow : null;
+    if (!F || !F.strikes.length) {
+      set('#wsFlowSum', `<p>${F ? `${S.code} 尚無盤中成交紀錄。` : '載入盤中籌碼中…'}交易時段每分鐘記錄各履約價成交，收盤後以逐筆成交回補。</p>`);
+      return set('#wsFlowTable', '');
+    }
+    const sum = (cp, i) => F.strikes.reduce((a, r) => a + (r[1] === cp ? r[i] : 0), 0);
+    const cv = sum('C', 2), pv = sum('P', 2), cn = sum('C', 4), pn = sum('P', 4), m = W.m;
+    set('#wsFlowSum', `<h4>${S.code}・交易日 ${md(F.tdate)}・${F.src === 'snap' ? '逐筆成交＋當盤每分鐘快照' : '逐筆成交'}</h4>` +
+      `<div class="vrow"><span>Call 成交 <b>${fmt(cv)}</b> 口</span><small>推估淨主動買 <b class="${cls(cn)}">${sgn(cn)}</b></small></div>` +
+      `<div class="vrow"><span>Put 成交 <b>${fmt(pv)}</b> 口</span><small>推估淨主動買 <b class="${cls(pn)}">${sgn(pn)}</b></small></div>` +
+      `<div class="vrow"><span>多空力道（Call − Put 淨主動買）</span><b class="${cls(cn - pn)}">${sgn(cn - pn)}</b></div>` +
+      `<p style="margin-top:8px">交易所不公布盤中未平倉與內外盤。主動方向是由成交價相對前一筆（或買賣報價中點）推估的近似值；這些成交是新倉還是平倉，要等盤後未平倉公布才能確認。</p>`);
+    const top = F.strikes.slice().sort((a, b) => b[2] - a[2]).slice(0, 16), max = top[0][2] || 1;
+    set('#wsFlowTable', `<table class="ws-ftable"><thead><tr><th>成交熱區</th><th>成交量</th><th>均價</th><th>推估淨主動買</th></tr></thead><tbody>` +
+      top.map(r => {
+        const c = r[1] === 'C', wall = m && (c ? r[0] === m.callWall.k : r[0] === m.putWall.k);
+        return `<tr><td><i class="bar" style="width:${Math.max(3, r[2] / max * 46)}px;background:var(${c ? '--call' : '--put'})"></i>` +
+          `<b class="${c ? 'cc' : 'cp'}">${c ? 'Call' : 'Put'} ${fmt(r[0])}</b>${wall ? ' <span class="vb">牆</span>' : ''}</td>` +
+          `<td>${fmt(r[2])}</td><td>${fmt(r[2] ? r[3] / r[2] : 0, 1)}</td><td class="${cls(r[4])}">${sgn(r[4])}</td></tr>`;
+      }).join('') + '</tbody></table>');
+  }
+
+  W.render = m => {
+    W.m = m;
+    if (W.code !== S.code) {
+      W.code = S.code; loadFlow();
+      if (K.chart && W.times.length) W.onData(chartBars(false));
+    }
+    renderSide();
+  };
+
+  /* ---------- 驗證統計頁 ---------- */
+  W.renderVerify = () => {
+    if (!W.hist) { loadHist(); return set('#vGroups', waiting()); }
+    if (!W.hist.state.ready) return set('#vGroups', waiting());
+    const H = W.hist, G = H.stats.groups, all = G[0].rows[0], kind = G[1].rows, P = H.params;
+    const kp = (l, v, s, c = '') => `<div class="kpi"><div class="l">${window.Guide ? Guide.h(l) : l}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></div>`;
+    set('#vKpis', kp('牆位守住率', pct(all.rate), `被測試 ${all.tested} 次中守住 ${all.held} 次`, 'acc') +
+      kp('被測試比例', pct(all.n ? all.tested / all.n : null), `${all.n} 個牆位樣本`) +
+      kp('Call 牆守住率', pct(kind[0].rate), `測試 ${kind[0].tested} 次`, 'cc') + kp('Put 牆守住率', pct(kind[1].rate), `測試 ${kind[1].tested} 次`, 'cp') +
+      kp('假突破比例', pct(all.tested ? all.fake / all.tested : null), '穿越後收盤拉回') + kp('隔日往痛點靠近', pct(H.pain.rate), `${H.pain.n} 次`));
+    const dates = H.levels.map(l => l.date);
+    set('#vAsof', dates.length ? `${dates[0]} ～ ${dates[dates.length - 1]}・最近結算合約與月選` : '');
+    set('#vRule', `每個交易日盤後取得牆位後，用下一個夜盤加日盤（15:00 到隔日 13:45，結算日到 13:30）的台指期 1 分 K 評分。` +
+      `<b>觸及</b>＝價格進到牆位 ${fmt(P.touch * 100, 1)}% 或近 10 日平均振幅的 ${fmt(P.atr_touch * 100)}% 以內（取較大者）；` +
+      `<b>守住</b>＝觸及後最大穿越不超過 ${fmt(P.brk * 100, 1)}% 或振幅的 ${fmt(P.atr_brk * 100)}%，且收盤沒有越過；` +
+      `<b>假突破</b>＝穿越超過容許值但收盤回到牆內；<b>失守</b>＝收盤越過牆位；沒有觸及的算<b>未測試</b>，不列入守住率。` +
+      `樣本數少的分組只能當參考，不代表未來表現。`);
+    set('#vGroups', '<div class="vgrid">' + G.slice(1).map(g => `<div class="card"><h2>${g.name}</h2><table class="vtable"><thead><tr><th></th><th>樣本</th><th>測試</th><th>守住率</th><th>假突破</th><th>失守</th><th>平均反彈</th></tr></thead><tbody>` +
+      g.rows.map(r => `<tr><td>${r.label}</td><td>${r.n}</td><td>${r.tested}</td><td><span class="vrate"><i style="width:${(r.rate || 0) * 100}%"></i></span>${pct(r.rate)}</td>` +
+        `<td>${r.fake}</td><td>${r.broken}</td><td>${r.bounce == null ? '—' : fmt(r.bounce) + ' 點'}</td></tr>`).join('') + '</tbody></table></div>').join('') + '</div>');
+    const vs = H.verdicts.filter(v => v.kind !== 'pain' && v.result !== 'untested' && v.result !== 'na').reverse().slice(0, 300);
+    set('#vTable', '<thead><tr><th>牆位日 → 驗證日</th><th>合約</th><th>牆位</th><th>起始距離</th><th>結果</th><th>最大穿越</th><th>觸及後反彈</th><th>收盤</th></tr></thead><tbody>' +
+      vs.map(v => `<tr data-ts="${v.touch}"><td>${md(v.date)} → ${md(v.ndate)}</td><td>${kindName(v.code)} ${v.code}</td>` +
+        `<td class="${v.kind === 'cw' ? 'cc' : 'cp'}">${v.kind === 'cw' ? 'Call' : 'Put'} ${fmt(v.level)}</td><td>${fmt(v.dist0)}</td>` +
+        `<td><span class="vb ${v.result}">${v.final ? RES[v.result][1] : LIVE[v.result]}</span></td><td>${fmt(Math.max(0, v.pen))}</td><td>${fmt(v.bounce)}</td><td>${fmt(v.close)}</td></tr>`).join('') + '</tbody>');
+  };
+
+  /* ---------- 資料載入 ---------- */
+  let histBusy = false, flowBusy = false, histN = 0, qBusy = false;
+  async function loadQfr() {
+    if (qBusy || document.hidden || S.tab !== 'chart') return;
+    qBusy = true; const tf = String(K.tf);
+    try {
+      const j = await (await fetch('/api/qfr?tf=' + tf)).json();
+      if (j.error) throw new Error(j.error);
+      j.tf = tf; j.times = j.bars.map(b => b[0]); j.rev = new Set(j.reverse_cross || []); j.line = j.trend_line ? new Map(j.trend_line) : null;
+      if (tf === String(K.tf)) {
+        W.qfr = j;
+        if (K.chart && W.times.length) { setQfr(); setMarkers(); legend(W.hoverT); }
+        if (W.m) renderBrief(W.m);
+        renderQfr();
+      }
+    } catch (e) { /* 下一輪再試 */ } finally { qBusy = false; }
+    if (tf !== String(K.tf)) loadQfr();
+  }
+  async function loadHist() {
+    if (histBusy || document.hidden || !(S.tab === 'chart' || S.tab === 'verify')) return;
+    histBusy = true;
+    try {
+      const j = await (await fetch('/api/history')).json();
+      if (j.error) throw new Error(j.error);
+      const sig = j.levels.length + '|' + j.verdicts.length + '|' + j.events.length + '|' + j.state.ts + '|' + j.state.phase + j.state.done;
+      if (sig !== W.sig.hist) {
+        W.sig.hist = sig; j.n = ++histN; W.hist = j;
+        if (K.chart && W.times.length && S.eod) W.onData(chartBars(false));
+        if (S.eod) render();
+      }
+    } catch (e) { /* 下一輪再試 */ } finally { histBusy = false; }
+    if (!W.hist || !W.hist.state.ready) setTimeout(loadHist, 5000);
+  }
+  async function loadFlow() {
+    if (flowBusy || document.hidden || S.tab !== 'chart' || !S.code) return;
+    flowBusy = true; const code = S.code;
+    try {
+      const j = await (await fetch('/api/flow?contract=' + code)).json();
+      if (j.error) throw new Error(j.error);
+      if (code === S.code) { W.flow = j; if (W.times.length) { setFlow(); legend(); } renderFlow(); }
+    } catch (e) { /* 下一輪再試 */ } finally { flowBusy = false; }
+    if (code !== S.code) loadFlow();
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const body = document.body, sync = () => body.classList.toggle('ws-on', S.tab === 'chart');
+    sync();
+    // 圖表若在分頁隱藏時建立，副圖高度會被放大；切回走勢圖時把比例拉回來
+    const fixPane = () => { const p = K.chart && K.chart.panes()[1], h = $('#tvchart').clientHeight; if (p && h && p.getHeight() > h * .5) p.setHeight(Math.max(110, Math.round(h * .22))); };
+    $('#tabs').addEventListener('click', () => { sync(); loadHist(); loadFlow(); loadQfr(); });
+    new ResizeObserver(() => setTimeout(fixPane, 60)).observe($('#tvchart'));
+    const menu = $('#wsMenu'), btn = $('#wsIndBtn');
+    btn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; btn.setAttribute('aria-expanded', String(!menu.hidden)); };
+    document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
+    const paint = () => {
+      document.querySelectorAll('#wsLayers button, #wsFlow button[data-o], #wsQfr button').forEach(b => b.classList.toggle('on', !!opt[b.dataset.o]));
+      document.querySelectorAll('#wsFlow button[data-m]').forEach(b => b.classList.toggle('on', opt.metric === b.dataset.m));
+    };
+    const toggle = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.o) opt[b.dataset.o] = !opt[b.dataset.o]; else opt.metric = b.dataset.m;
+      save('ws.opt', opt); paint();
+      if (K.chart && S.eod) W.onData(chartBars(false));
+    };
+    $('#wsLayers').onclick = toggle; $('#wsFlow').onclick = toggle; $('#wsQfr').onclick = toggle; paint();
+    $('#wsLegend').onclick = e => {
+      const b = e.target.closest('[data-eye]'); if (!b) return;
+      opt[b.dataset.eye] = !opt[b.dataset.eye]; save('ws.opt', opt); paint();
+      if (K.chart && S.eod) W.onData(chartBars(false));
+    };
+    $('#wsWatch').onclick = e => { const r = e.target.closest('tr[data-code]'); if (r && r.dataset.code !== S.code) setContract(r.dataset.code); };
+    $('#wsRange').onclick = async e => {
+      const b = e.target.closest('button'); if (!b || !K.chart) return;
+      const d = +b.dataset.r, tf = d === 1 ? '1' : d === 5 ? '5' : d === 30 ? '60' : 'D';
+      document.querySelector(`#kTf button[data-tf="${tf}"]`).click();
+      b.classList.add('on');
+      if (!W.times.length) return;
+      const last = W.times[W.times.length - 1], from = last - d * 86400;
+      if (!d) return K.chart.timeScale().fitContent();
+      if (K.tf !== 'D') for (let n = 0; n < 8 && K.bars.length && K.bars[0][0] > from; n++) if (!await loadOlder()) break;
+      K.chart.timeScale().setVisibleRange({ from: Math.max(from, W.times[0]), to: W.times[W.times.length - 1] });
+    };
+    $('#kTf').addEventListener('click', () => $('#wsRange').querySelectorAll('button').forEach(x => x.classList.remove('on')), true);
+    const tick = () => { $('#wsClock').textContent = new Date(Date.now() + 8 * 3600e3).toISOString().slice(11, 19) + ' UTC+8'; };
+    tick(); setInterval(tick, 1000);
+    $('#wsLine').onclick = () => setTool('line'); $('#wsMeasure').onclick = () => setTool('measure');
+    $('#wsClear').onclick = () => { W.lines = []; save('ws.lines', W.lines); drawLines(); renderUser(); setTool(null); };
+    $('#wsLatest').onclick = () => K.chart && K.chart.timeScale().scrollToPosition(14, false);
+    $('#wsSideBtn').onclick = () => { opt.side = !opt.side; save('ws.opt', opt); applySide(); };
+    $('#wsTabs').onclick = e => { const b = e.target.closest('button[data-s]'); if (b) sideTab(b.dataset.s); };
+    $('#wsUser').onclick = e => { const b = e.target.closest('button'); if (!b) return; W.lines.splice(+b.dataset.i, 1); save('ws.lines', W.lines); drawLines(); renderUser(); };
+    $('#wsEvFilter').onclick = e => {
+      const b = e.target.closest('button'); if (!b) return; W.evFilter = b.dataset.f;
+      $('#wsEvFilter').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderSide();
+    };
+    const jump = e => { const b = e.target.closest('[data-ts]'); if (b && +b.dataset.ts) W.goto(+b.dataset.ts); };
+    $('#wsEvents').onclick = jump; $('#wsVerdicts').onclick = jump; $('#vTable').onclick = jump; $('#wsQfrCard').onclick = jump;
+    $('#wsVerSum').onclick = e => { if (e.target.id === 'wsToStats') document.querySelector('#tabs button[data-tab="verify"]').click(); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (W.tool) setTool(W.tool); menu.hidden = true; } });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadHist(); loadFlow(); loadQfr(); } });
+    applySide(); sideTab(opt.tab);
+    loadHist();
+    setInterval(loadHist, 60000); setInterval(loadFlow, 30000); setInterval(loadQfr, 20000);
+  });
+})();

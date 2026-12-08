@@ -1,0 +1,38 @@
+{
+  "parameterVersion": "PARAM_SET_TXF_004",
+  "default": {
+    "corePeriod": 60,
+    "signalPeriod": 10,
+    "positionLevel1Pct": 10,
+    "positionLevel2Pct": 20,
+    "positionLevel3Pct": 30,
+    "breakoutConfirmByClose": true,
+    "notifyWhenExitExtremeZone": false,
+    "publishTrendLine": true
+  },
+  "markets": {},
+  "timeframes": {
+    "1": {
+      "positionLevel1Pct": 0.25,
+      "positionLevel2Pct": 0.5,
+      "positionLevel3Pct": 0.9
+    },
+    "5": {
+      "positionLevel1Pct": 0.6,
+      "positionLevel2Pct": 1.2,
+      "positionLevel3Pct": 2.0
+    },
+    "15": {
+      "positionLevel1Pct": 1.0,
+      "positionLevel2Pct": 2.0,
+      "positionLevel3Pct": 3.5
+    },
+    "60": {
+      "positionLevel1Pct": 2.5,
+      "positionLevel2Pct": 4.5,
+      "positionLevel3Pct": 7.0
+    },
+    "D": {}
+  },
+  "symbols": {}
+}

@@ -1,17 +1,20 @@
+/* 配色比照 TradingView：綠＝上漲／偏多／支撐，紅＝下跌／偏空／壓力，藍＝介面強調色 */
 :root {
-  --bg: #0c1016; --panel: #141a23; --panel2: #1b2330; --line: #263142;
-  --text: #e6ebf2; --muted: #8b98ab; --accent: #f0b429;
-  --call: #f0524f; --call-soft: rgba(240, 82, 79, .22);
-  --put: #1fb58f; --put-soft: rgba(31, 181, 143, .22);
-  --blue: #5aa2ff;
-  --radius: 12px;
+  --bg: #131722; --panel: #1e222d; --panel2: #2a2e39; --line: #363a45;
+  --text: #d1d4dc; --muted: #868993; --accent: #ff9800; --brand: #2962ff;
+  --up: #f23645; --down: #089981;
+  --call: #f23645; --call-soft: rgba(242, 54, 69, .2);
+  --put: #089981; --put-soft: rgba(8, 153, 129, .22);
+  --blue: #5b9cf6;
+  --radius: 6px;
 }
 :root[data-theme="light"] {
-  --bg: #f4f6f9; --panel: #ffffff; --panel2: #eef1f5; --line: #dde3ea;
-  --text: #17202c; --muted: #647184; --accent: #b77900;
-  --call: #d6332f; --call-soft: rgba(214, 51, 47, .16);
-  --put: #0c8f6e; --put-soft: rgba(12, 143, 110, .16);
-  --blue: #1f6fd6;
+  --bg: #ffffff; --panel: #ffffff; --panel2: #f0f3fa; --line: #e0e3eb;
+  --text: #131722; --muted: #6a6d78; --accent: #f57c00; --brand: #2962ff;
+  --up: #f23645; --down: #089981;
+  --call: #f23645; --call-soft: rgba(242, 54, 69, .12);
+  --put: #089981; --put-soft: rgba(8, 153, 129, .14);
+  --blue: #2962ff;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -38,8 +41,8 @@ select, input[type=number] {
 .live { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
   background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-.live.ok .dot { background: var(--put); box-shadow: 0 0 0 0 var(--put); animation: pulse 2s infinite; }
-.live.err .dot { background: var(--call); }
+.live.ok .dot { background: var(--up); box-shadow: 0 0 0 0 var(--up); animation: pulse 2s infinite; }
+.live.err .dot { background: var(--down); }
 @keyframes pulse { 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .live.ok .dot { animation: none; } }
 .icon { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; width: 36px; height: 36px; cursor: pointer; }
@@ -56,7 +59,7 @@ select, input[type=number] {
 
 main { max-width: 1180px; margin: 0 auto; padding: 16px; }
 .loading { padding: 60px 0; text-align: center; color: var(--muted); }
-.loading.err { color: var(--call); }
+.loading.err { color: var(--down); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
 .card h2 { margin: 0 0 12px; font-size: 15px; }
 .card h2 small, .cardhead small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
@@ -75,7 +78,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; }
 .kpi .v { font-size: 22px; font-weight: 700; line-height: 1.25; margin-top: 2px; }
 .kpis.small .kpi .v { font-size: 18px; }
 .kpi .s { font-size: 12px; color: var(--muted); }
-.up { color: var(--call); } .down { color: var(--put); } .acc { color: var(--accent); }
+.up { color: var(--up); } .down { color: var(--down); } .acc { color: var(--accent); }
+.cc { color: var(--call); } .cp { color: var(--put); }
 
 /* 結構尺 */
 .ruler { position: relative; height: 96px; margin: 6px 8px 0; }
@@ -95,17 +99,17 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; }
 .insights li { padding: 9px 0 9px 26px; border-bottom: 1px solid var(--line); position: relative; }
 .insights li:last-child { border: 0; }
 .insights li::before { content: "●"; position: absolute; left: 4px; top: 9px; font-size: 11px; color: var(--muted); }
-.insights li.bull::before { content: "▲"; color: var(--call); }
-.insights li.bear::before { content: "▼"; color: var(--put); }
+.insights li.bull::before { content: "▲"; color: var(--up); }
+.insights li.bear::before { content: "▼"; color: var(--down); }
 .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-left: 8px; }
-.tag.bull { background: var(--call-soft); color: var(--call); }
-.tag.bear { background: var(--put-soft); color: var(--put); }
+.tag.bull { background: var(--put-soft); color: var(--up); }
+.tag.bear { background: var(--call-soft); color: var(--down); }
 .tag.neu { background: var(--panel2); color: var(--muted); }
 
 .clist button { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; width: 100%; text-align: left; background: none;
   border: 0; border-bottom: 1px solid var(--line); padding: 9px 4px; cursor: pointer; }
 .clist button:last-child { border: 0; }
-.clist button.on b { color: var(--accent); }
+.clist button.on b { color: var(--brand); }
 .clist .bar { grid-column: 1 / -1; height: 4px; background: var(--panel2); border-radius: 2px; overflow: hidden; display: flex; }
 .clist .bar i { display: block; height: 100%; }
 .clist small { color: var(--muted); }
@@ -168,12 +172,12 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; }
 .klv .o { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
 .btn.ghost { background: none; color: var(--text); border: 1px solid var(--line); font-weight: 500; }
 
-.slider { width: 100%; accent-color: var(--accent); height: 32px; }
+.slider { width: 100%; accent-color: var(--brand); height: 32px; }
 .settleout { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .form { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
 .form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .form input[type=number] { width: 90px; }
-.btn { background: var(--accent); color: #111; border: 0; border-radius: 8px; padding: 8px 14px; min-height: 36px; font-weight: 600; cursor: pointer; }
+.btn { background: var(--brand); color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; min-height: 36px; font-weight: 600; cursor: pointer; }
 
 .itable { width: 100%; border-collapse: collapse; font-size: 13px; }
 .itable th, .itable td { padding: 7px 6px; text-align: right; border-bottom: 1px solid var(--line); }

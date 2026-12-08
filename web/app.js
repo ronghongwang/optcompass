@@ -7,7 +7,7 @@ const cls = n => n > 0 ? 'up' : n < 0 ? 'down' : '';
 const MULT = 50; // 台指選擇權每點 50 元
 const NEAR = 0.08; // 籌碼牆搜尋範圍：現價 ±8%
 
-const S = { eod: null, live: null, tick: null, liveErr: false, code: null, tab: 'chart', mode: 'oi', range: 45, rentCode: null };
+const S = { eod: null, live: null, tick: null, liveErr: false, code: null, tab: 'overview', mode: 'oi', range: 45, rentCode: null };
 
 /* ---------- 計算 ---------- */
 function expiryMs(c) { return Date.parse(c.expiry + 'T13:30:00+08:00'); }
@@ -128,7 +128,7 @@ function barLine(el, dates, bars, line) {
   }
   bars.forEach((v, i) => {
     const y = Math.min(Y(v), Y(0)), hh = Math.abs(Y(v) - Y(0));
-    h += `<rect x="${m.l + i * bw + bw * 0.15}" y="${y}" width="${bw * 0.7}" height="${Math.max(hh, 1)}" rx="2" fill="${v >= 0 ? 'var(--call)' : 'var(--put)'}"><title>${dates[i]}：${fmt(v)}</title></rect>`;
+    h += `<rect x="${m.l + i * bw + bw * 0.15}" y="${y}" width="${bw * 0.7}" height="${Math.max(hh, 1)}" rx="2" fill="${v >= 0 ? 'var(--up)' : 'var(--down)'}"><title>${dates[i]}：${fmt(v)}</title></rect>`;
   });
   h += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--muted)"/>`;
   const step = Math.ceil(n / (W < 480 ? 4 : 8));
@@ -144,17 +144,18 @@ function barLine(el, dates, bars, line) {
   el.innerHTML = h + '</svg>';
 }
 
-const kpi = (l, v, s = '', c = '') => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></div>`;
+const kpi = (l, v, s = '', c = '') => `<div class="kpi"><div class="l">${window.Guide ? Guide.h(l) : l}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></div>`;
 
 /* ---------- 各頁 ---------- */
 function renderOverview(m) {
+  if (window.Guide) Guide.home(m);
   const spot = S.live && S.live.spot;
   const pct = m.ref ? m.chg / m.ref * 100 : 0;
   $('#kpis').innerHTML =
     kpi(m.futName, fmt(m.F), `<span class="${cls(m.chg)}">${sgn(m.chg)}（${sgn(pct, 2)}%）</span>${spot ? ' · 現貨 ' + fmt(spot.last) : ''}`, cls(m.chg)) +
     kpi('最大痛點', fmt(m.pain), `距現價 ${sgn(m.pain - m.F)} 點`, 'acc') +
-    kpi('Call 牆（壓力）', fmt(m.callWall.k), `${fmt(m.callWall.coi)} 口 · 增減 ${sgn(m.callWall.cdoi)}`, 'up') +
-    kpi('Put 牆（支撐）', fmt(m.putWall.k), `${fmt(m.putWall.poi)} 口 · 增減 ${sgn(m.putWall.pdoi)}`, 'down') +
+    kpi('Call 牆（壓力）', fmt(m.callWall.k), `${fmt(m.callWall.coi)} 口 · 增減 ${sgn(m.callWall.cdoi)}`, 'cc') +
+    kpi('Put 牆（支撐）', fmt(m.putWall.k), `${fmt(m.putWall.poi)} 口 · 增減 ${sgn(m.putWall.pdoi)}`, 'cp') +
     kpi('P/C 未平倉比', m.pcr == null ? '—' : fmt(m.pcr * 100, 1) + '%', `Put ${fmt(m.sumP)} / Call ${fmt(m.sumC)}`) +
     kpi('預期波動（1σ）', '±' + fmt(m.sd), `${fmt(m.F - m.sd)} ～ ${fmt(m.F + m.sd)}`) +
     kpi('距結算', m.days > 0 ? (m.days >= 1 ? fmt(m.days, 1) + ' 天' : fmt(m.days * 24, 1) + ' 小時') : '已結算', m.c.expiry + ' 13:30');
@@ -168,8 +169,8 @@ function renderOverview(m) {
     `<div class="zone" style="left:${P(a)};width:${((b - a) / (hi - lo) * 100).toFixed(2)}%"></div>` +
     `<div class="band" style="left:${P(m.F - m.sd)};width:${(2 * m.sd / (hi - lo) * 100).toFixed(2)}%"></div>` +
     `<div class="mk t price" style="left:${P(m.F)}">現價<b>${fmt(m.F)}</b></div>` +
-    `<div class="mk b down" style="left:${P(m.putWall.k)}"><b>${fmt(m.putWall.k)}</b>Put 牆</div>` +
-    `<div class="mk b up" style="left:${P(m.callWall.k)}"><b>${fmt(m.callWall.k)}</b>Call 牆</div>` +
+    `<div class="mk b cp" style="left:${P(m.putWall.k)}"><b>${fmt(m.putWall.k)}</b>Put 牆</div>` +
+    `<div class="mk b cc" style="left:${P(m.callWall.k)}"><b>${fmt(m.callWall.k)}</b>Call 牆</div>` +
     (Math.abs(m.pain - m.putWall.k) > (hi - lo) * 0.09 && Math.abs(m.pain - m.callWall.k) > (hi - lo) * 0.09
       ? `<div class="mk b acc" style="left:${P(m.pain)}"><b>${fmt(m.pain)}</b>最大痛點</div>` : '');
   $('#rulerLegend').innerHTML = `<span><i style="background:var(--put)"></i>Put 牆 ${fmt(m.putWall.k)}</span><span><i style="background:var(--accent)"></i>最大痛點 ${fmt(m.pain)}</span><span><i style="background:var(--call)"></i>Call 牆 ${fmt(m.callWall.k)}</span><span><i style="background:var(--blue)"></i>預期波動 ±${fmt(m.sd)}</span>`;
@@ -265,8 +266,8 @@ function renderSettle(m) {
   const step = ks.length > 1 ? Math.min(...ks.slice(1).map((k, i) => k - ks[i])) : 50;
   if (sl.dataset.code !== S.code) { sl.min = ks[0]; sl.max = ks[ks.length - 1]; sl.step = step; sl.value = Math.round(m.F / step) * step; sl.dataset.code = S.code; }
   const v = +sl.value, p = m.payout(v);
-  $('#settleOut').innerHTML = kpi('假設結算價', fmt(v), `距現價 ${sgn(v - m.F)} 點`) + kpi('Call 賣方賠付', yi(p.cp), '', 'up') +
-    kpi('Put 賣方賠付', yi(p.pp), '', 'down') + kpi('賣方合計賠付', yi(p.all), `比痛點多 ${yi(p.all - m.painV)}`, 'acc');
+  $('#settleOut').innerHTML = kpi('假設結算價', fmt(v), `距現價 ${sgn(v - m.F)} 點`) + kpi('Call 賣方賠付', yi(p.cp), '', 'cc') +
+    kpi('Put 賣方賠付', yi(p.pp), '', 'cp') + kpi('賣方合計賠付', yi(p.all), `比痛點多 ${yi(p.all - m.painV)}`, 'acc');
 }
 
 function renderRent(m) {
@@ -307,9 +308,9 @@ function renderRent(m) {
   const margin = Math.min(m.F - beL, beH - m.F);
   $('#rentKpis').innerHTML =
     kpi('淨收權利金', fmt(prem, 1) + ' 點', money(prem), prem > 0 ? 'acc' : 'down') +
-    kpi('最大風險', maxLoss == null ? '無上限' : fmt(maxLoss, 1) + ' 點', maxLoss == null ? '建議加保護翼' : money(maxLoss) + ` · 報酬/風險 ${fmt(prem / maxLoss * 100, 0)}%`, 'up') +
+    kpi('最大風險', maxLoss == null ? '無上限' : fmt(maxLoss, 1) + ' 點', maxLoss == null ? '建議加保護翼' : money(maxLoss) + ` · 報酬/風險 ${fmt(prem / maxLoss * 100, 0)}%`, 'down') +
     kpi('損益兩平區間', `${fmt(beL)} ～ ${fmt(beH)}`, `寬度 ${fmt(beH - beL)} 點`) +
-    kpi('安全邊際', fmt(margin) + ' 點', `距現價 ${fmt(margin / m.F * 100, 2)}% · ${m.sd ? fmt(margin / m.sd, 2) + 'σ' : ''}`, margin > 0 ? '' : 'up') +
+    kpi('安全邊際', fmt(margin) + ' 點', `距現價 ${fmt(margin / m.F * 100, 2)}% · ${m.sd ? fmt(margin / m.sd, 2) + 'σ' : ''}`, margin > 0 ? '' : 'down') +
     kpi('結算落在獲利區機率', prob == null ? '—' : fmt(prob * 100, 0) + '%', '以隱含波動常態估算');
   const span = Math.max(m.sd * 1.5, wing * 1.3, 300), lo = Math.min(Kpw || Kp, m.F) - span, hi = Math.max(Kcw || Kc, m.F) + span;
   const xs = [lo, Kpw, Kp, Kc, Kcw, hi].filter(v => v != null).sort((a, b) => a - b);
@@ -322,6 +323,7 @@ function renderRent(m) {
 }
 
 function renderInst() {
+  if (window.Guide) Guide.whale();
   const fmap = Object.fromEntries(S.eod.fut.map(f => [f.date, f.c]));
   const f = S.eod.inst_fut.filter(d => d.foreign != null).slice(-30);
   barLine($('#instFutChart'), f.map(d => d.date), f.map(d => d.foreign), f.map(d => fmap[d.date] ?? null));
@@ -417,7 +419,7 @@ class OIProfile {
 
 function themeChart() {
   if (!K.chart) return;
-  const up = cssv('--call'), dn = cssv('--put');
+  const up = cssv('--up'), dn = cssv('--down');
   K.chart.applyOptions({
     layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: true,
               fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif' },
@@ -425,7 +427,7 @@ function themeChart() {
     rightPriceScale: { borderColor: cssv('--line') }, timeScale: { borderColor: cssv('--line') },
   });
   K.candle.applyOptions({ upColor: up, borderUpColor: up, wickUpColor: up, downColor: dn, borderDownColor: dn, wickDownColor: dn });
-  K.sig = '';
+  K.sig = ''; if (window.WS) WS.theme();
 }
 
 function initChart() {
@@ -456,6 +458,7 @@ function initChart() {
     $('#kOhlc').innerHTML = b ? `<span>開 ${fmt(b.open)}</span><span>高 ${fmt(b.high)}</span><span>低 ${fmt(b.low)}</span><span class="${cls(b.close - b.open)}">收 ${fmt(b.close)}</span>` : '';
   });
   themeChart();
+  if (window.WS) WS.onInit();
   return true;
 }
 
@@ -483,13 +486,14 @@ function chartBars(tail) {
   }
   return aggregate(tail ? K.bars.slice(-300) : K.bars, K.tf);
 }
-const volBar = b => ({ time: b.time, value: b.v, color: rgba(cssv(b.close >= b.open ? '--call' : '--put'), .35) });
+const volBar = b => ({ time: b.time, value: b.v, color: rgba(cssv(b.close >= b.open ? '--up' : '--down'), .35) });
 
 function setChartData(reset) {
   if (!K.chart || !S.eod) return;
   const data = chartBars(false); if (!data.length) return;
   K.chart.applyOptions({ timeScale: { timeVisible: K.tf !== 'D' } });
   K.candle.setData(data); K.vol.setData(data.map(volBar));
+  if (window.WS) WS.onData(data);
   if (reset) {
     const n = data.length, show = K.tf === 'D' ? 45 : K.tf === 60 ? 110 : 160;
     K.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + 14 });
@@ -508,7 +512,7 @@ function applyTick() {
     t.dv = 0;
   }
   const b = chartBars(true).pop(); if (!b) return;
-  try { K.candle.update(b); K.vol.update(volBar(b)); } catch (e) { setChartData(false); }
+  try { K.candle.update(b); K.vol.update(volBar(b)); if (window.WS) WS.onBar(b); } catch (e) { setChartData(false); }
 }
 
 let klineBusy = false;
@@ -518,7 +522,7 @@ async function loadKline() {
   try {
     const j = await (await fetch('/api/kline')).json();
     if (j.error) throw new Error(j.error);
-    const first = !K.bars.length; K.bars = j.bars; K.src = j.source;
+    const first = !K.bars.length; K.bars = window.WS ? WS.mergeBars(j.bars) : j.bars; K.src = j.source;
     if (K.tf !== 'D' || first) setChartData(first);
     applyTick();
   } catch (e) { if (!K.bars.length) $('#kAsof').textContent = 'K 線載入失敗：' + e.message; }
@@ -543,7 +547,7 @@ async function pollTick() {
 function renderChart(m) {
   if (!K.chart && !initChart()) return;
   K.m = m; K.lv = levels(m);
-  const on = K.lv.filter(l => K.layers[l.g]);
+  const on = K.lv.filter(l => K.layers[l.g] && (l.main || K.layers.sub));
   const sig = S.code + '|' + on.map(l => l.title + l.price).join(',');
   if (sig !== K.sig) { // 價位有變才重畫橫線
     K.sig = sig;
@@ -568,6 +572,7 @@ function renderChart(m) {
     ? `<div class="klv now"><span class="t">現價</span><b>${fmt(l.price)}</b><span class="d"></span></div>`
     : `<div class="klv" style="--c:var(${l.c})"><span class="t">${l.title}</span><b>${fmt(l.price)}</b><span class="d ${cls(l.price - m.F)}">${sgn(l.price - m.F)} 點</span>` +
       `<span class="o">${l.desc}${l.oi ? ` · ${fmt(l.oi)} 口（${sgn(l.doi)}）` : ''}</span></div>`).join('');
+  if (window.WS) WS.render(m);
   $('#kNote').textContent = `K 線：台指期近月 1 分 K（${K.src || '載入中'}），最新價每 3 秒更新；籌碼價位取自所選合約 ${S.code} 的盤後未平倉，切換右上角合約可看不同結算日的佈局。`;
 }
 
@@ -586,11 +591,142 @@ async function copyPine() {
   b.textContent = '已複製 ✓'; setTimeout(() => b.textContent = '複製 Pine Script', 1800);
 }
 
+/* ---------- 單一履約價：權利金、主動買賣力道、未平倉逐日 ---------- */
+const ST = { chart: null, s: {}, key: '', data: null, err: '', busy: false, tf: 5, k: null, code: null, dirty: false, reset: false };
+// 期交所交易日：15:00 夜盤開盤起算到隔日 13:45；週五夜盤併入下週一
+const tradeDay = ts => { const d = Math.floor((ts + 9 * 3600) / 86400); return (d + 4) % 7 === 6 ? d + 2 : d; };
+
+function strikeSeries(bars) {
+  const step = ST.tf * 60, out = []; let cur = null, day = null, cum = 0;
+  for (const b of bars) {
+    const t = Math.floor(b[0] / step) * step, d = tradeDay(b[0]);
+    if (d !== day) { day = d; cum = 0; }
+    cum += b[6] - b[7];
+    if (cur && cur.time === t) { cur.close = b[4]; cur.cum = cum; }
+    else { cur = { time: t, close: b[4], cum }; out.push(cur); }
+  }
+  return out;
+}
+
+// 最新交易日的小結：權利金漲跌（對前一交易日最後成交）與主動買賣口數
+function strikeDay(bars) {
+  if (!bars.length) return null;
+  const d = tradeDay(bars[bars.length - 1][0]), today = bars.filter(b => tradeDay(b[0]) === d), prev = bars[bars.length - today.length - 1];
+  const sum = i => today.reduce((a, b) => a + b[i], 0), last = today[today.length - 1][4], ref = prev ? prev[4] : today[0][1];
+  return { last, chg: last - ref, vol: sum(5), buy: sum(6), sell: sum(7), net: sum(6) - sum(7), t: today[today.length - 1][0] };
+}
+
+function themeStrike() {
+  if (!ST.chart) return;
+  const line = cssv('--line');
+  ST.chart.applyOptions({
+    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: true, panes: { separatorColor: line },
+              fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif' },
+    grid: { vertLines: { color: rgba(line, .5) }, horzLines: { color: rgba(line, .5) } },
+    rightPriceScale: { borderColor: line }, leftPriceScale: { borderColor: line, visible: true }, timeScale: { borderColor: line },
+  });
+  const c = cssv('--call'), p = cssv('--put');
+  ST.s.cpx.applyOptions({ color: c }); ST.s.ppx.applyOptions({ color: p });
+  ST.s.cnet.applyOptions({ color: c }); ST.s.pnet.applyOptions({ color: p });
+}
+
+function initStrikeChart() {
+  const LC = window.LightweightCharts, el = $('#schart');
+  if (!LC) { el.innerHTML = '<p class="note">圖表元件載入失敗，請重新整理頁面。</p>'; return false; }
+  ST.chart = LC.createChart(el, {
+    autoSize: true, crosshair: { mode: LC.CrosshairMode.Normal },
+    localization: { locale: 'zh-TW' }, timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 4 },
+  });
+  const px = { lineWidth: 2, priceFormat: { type: 'price', precision: 1, minMove: 0.1 }, priceLineVisible: false };
+  const net = { lineWidth: 2, priceFormat: { type: 'price', precision: 0, minMove: 1 }, priceLineVisible: false };
+  ST.s.cpx = ST.chart.addSeries(LC.LineSeries, { ...px, priceScaleId: 'right', title: 'Call' }, 0);
+  ST.s.ppx = ST.chart.addSeries(LC.LineSeries, { ...px, priceScaleId: 'left', title: 'Put' }, 0);
+  ST.s.cnet = ST.chart.addSeries(LC.LineSeries, { ...net, title: 'Call 淨主動買' }, 1);
+  ST.s.pnet = ST.chart.addSeries(LC.LineSeries, { ...net, title: 'Put 淨主動買' }, 1);
+  ST.s.cnet.createPriceLine({ price: 0, color: cssv('--muted'), lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+  ST.chart.subscribeCrosshairMove(p => {
+    const v = k => { const d = p && p.seriesData && p.seriesData.get(ST.s[k]); return d ? d.value : null; };
+    const a = v('cpx'), b = v('ppx'), c = v('cnet'), d = v('pnet');
+    $('#sInfo').innerHTML = [a != null ? `<span class="cc">Call ${fmt(a, 1)}</span>` : '', b != null ? `<span class="cp">Put ${fmt(b, 1)}</span>` : '',
+      c != null ? `<span>Call 淨主動買 ${sgn(c)}</span>` : '', d != null ? `<span>Put 淨主動買 ${sgn(d)}</span>` : ''].join('');
+  });
+  themeStrike();
+  return true;
+}
+
+async function loadStrike() {
+  if (ST.busy || document.hidden || S.tab !== 'strike' || !S.eod || !ST.k) return;
+  ST.busy = true; const key = S.code + '|' + ST.k;
+  try {
+    const j = await (await fetch(`/api/strike?contract=${S.code}&k=${ST.k}`)).json();
+    if (j.error) throw new Error(j.error);
+    if (key === S.code + '|' + ST.k) { ST.reset = ST.key !== key; ST.key = key; ST.data = j; ST.err = ''; ST.dirty = true; }
+  } catch (e) { if (key === S.code + '|' + ST.k && ST.key !== key) ST.err = e.message; }
+  finally { ST.busy = false; }
+  if (S.code + '|' + ST.k !== ST.key && !ST.err) loadStrike(); else render();
+}
+
+function renderStrike(m) {
+  const sel = $('#sK'), ks = m.rows.filter(r => r.coi || r.poi || r.cvol || r.pvol).map(r => r.k);
+  if (ST.code !== S.code) {
+    sel.innerHTML = ks.slice().reverse().map(k => `<option value="${k}">${fmt(k)}</option>`).join('');
+    ST.code = S.code; ST.k = m.atm.k;
+  }
+  if (!ks.includes(ST.k)) ST.k = m.atm.k;
+  sel.value = ST.k;
+  const quick = { atm: m.atm.k, call: m.callWall.k, put: m.putWall.k };
+  $('#sQuick').querySelectorAll('button').forEach(b => { b.classList.toggle('on', quick[b.dataset.q] === ST.k); b.title = fmt(quick[b.dataset.q]); });
+  if (!ST.chart && !initStrikeChart()) return;
+  const want = S.code + '|' + ST.k, row = m.rows.find(r => r.k === ST.k);
+  $('#sLegend').innerHTML = `<span><i style="background:var(--call)"></i>Call ${fmt(ST.k)}（右軸）</span><span><i style="background:var(--put)"></i>Put ${fmt(ST.k)}（左軸）</span>` +
+    `<span>上格＝權利金（點）</span><span>下格＝當日累計淨主動買（口，主動買 − 主動賣）</span>`;
+  if (ST.key !== want) {
+    $('#sAsof').textContent = `${S.code}｜${fmt(ST.k)}`;
+    $('#sKpis').innerHTML = `<p class="note">${ST.err ? '載入失敗：' + ST.err : '載入逐筆成交中…（首次需彙總近 5 日資料，約 30 秒）'}</p>`;
+    if (!ST.err) loadStrike();
+    return;
+  }
+  const j = ST.data, C = j.bars.C, P = j.bars.P;
+  if (ST.dirty) {
+    ST.dirty = false;
+    const sc = strikeSeries(C), sp = strikeSeries(P);
+    ST.s.cpx.setData(sc.map(b => ({ time: b.time, value: b.close }))); ST.s.ppx.setData(sp.map(b => ({ time: b.time, value: b.close })));
+    ST.s.cnet.setData(sc.map(b => ({ time: b.time, value: b.cum }))); ST.s.pnet.setData(sp.map(b => ({ time: b.time, value: b.cum })));
+    if (ST.reset) { ST.reset = false; ST.chart.timeScale().fitContent(); }
+  }
+  const hm = ts => new Date(ts * 1000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+  const side = (name, d, c) => {
+    if (!d) return kpi(name + ' 權利金', '—', '近 5 日無成交') + kpi(name + ' 主動買賣', '—');
+    const verdict = d.net > 0 && d.chg > 0 ? '買方主導' : d.net < 0 && d.chg < 0 ? '賣方主導' : d.net > 0 ? '買方追價但價未漲' : d.net < 0 ? '賣方調節但價未跌' : '多空拉鋸';
+    return kpi(name + ' 權利金', fmt(d.last, 1), `<span class="${cls(d.chg)}">${sgn(d.chg, 1)}</span> · 量 ${fmt(d.vol)} · ${hm(d.t)}`, c) +
+      kpi(name + ' 淨主動買', sgn(d.net) + ' 口', `主動買 ${fmt(d.buy)} / 主動賣 ${fmt(d.sell)} · ${verdict}`, cls(d.net));
+  };
+  $('#sKpis').innerHTML = side('Call', strikeDay(C), 'cc') + side('Put', strikeDay(P), 'cp') +
+    (row ? kpi('未平倉（盤後）', `C ${fmt(row.coi)} / P ${fmt(row.poi)}`, `增減 C <span class="${cls(row.cdoi)}">${sgn(row.cdoi)}</span> / P <span class="${cls(row.pdoi)}">${sgn(row.pdoi)}</span>`) : '');
+  $('#sAsof').textContent = `${S.code}｜${fmt(ST.k)} · 更新 ${j.ts.slice(11, 19)}`;
+  $('#sNote').textContent = (C.length || P.length ? '' : '這個履約價近 5 日沒有成交紀錄。') +
+    `權利金上漲對買方有利、下跌對賣方有利。主動買／主動賣是以成交價較前一筆上漲或下跌推估（交易所不公布內外盤），屬近似值；累計值於每個交易日（夜盤 15:00 起）歸零。` +
+    (j.live_from ? `${hm(j.live_from)} 之後為期交所 1 分 K 推估的當盤資料。` : '') + (j.tick ? '' : '未設定 FINMIND_TOKEN，僅能顯示當盤。');
+
+  const dates = [...new Set([...j.oi.C, ...j.oi.P].map(r => r[0]))].sort(), idx = Object.fromEntries(dates.map((d, i) => [d, i]));
+  const by = cp => Object.fromEntries(j.oi[cp].map(r => [r[0], r]));
+  const oc = by('C'), op = by('P');
+  $('#sOiAsof').textContent = dates.length ? `${fmt(ST.k)} · 盤後資料 ${dates[0].slice(5)} ～ ${dates[dates.length - 1].slice(5)}` : '';
+  lineChart($('#sOiChart'), {
+    legend: true, xfmt: v => { const d = dates[Math.round(v)]; return d && Math.abs(v - Math.round(v)) < 0.01 ? d.slice(5).replace('-', '/') : ''; },
+    series: [{ name: 'Call 未平倉', color: 'var(--call)', pts: j.oi.C.map(r => [idx[r[0]], r[1]]) }, { name: 'Put 未平倉', color: 'var(--put)', pts: j.oi.P.map(r => [idx[r[0]], r[1]]) }],
+  });
+  const cell = (r, p) => r ? `<td class="${cls(p ? r[1] - p[1] : 0)}">${p ? sgn(r[1] - p[1]) : '—'}</td><td>${fmt(r[1])}</td><td>${fmt(r[2])}</td><td>${fmt(r[3], 1)}</td>` : '<td>—</td><td>—</td><td>—</td><td>—</td>';
+  const flip = h => h.replace(/^(<td[^>]*>.*?<\/td>)(<td>.*?<\/td>)(<td>.*?<\/td>)(<td>.*?<\/td>)$/, '$4$3$2$1');
+  $('#sOiTable').innerHTML = `<thead><tr><th>Call 增減</th><th>未平倉</th><th>量</th><th>結算價</th><th class="k">日期</th><th>結算價</th><th>量</th><th>未平倉</th><th>Put 增減</th></tr></thead><tbody>` +
+    dates.map((d, i) => `<tr>${cell(oc[d], oc[dates[i - 1]])}<td class="k">${d.slice(5).replace('-', '/')}</td>${flip(cell(op[d], op[dates[i - 1]]))}</tr>`).reverse().join('') + '</tbody>';
+}
+
 /* ---------- 主流程 ---------- */
 function render() {
   if (!S.eod) return;
   const m = model();
-  ({ chart: renderChart, overview: renderOverview, chips: renderChips, settle: renderSettle, rent: renderRent, inst: renderInst, about: () => {} })[S.tab](m);
+  ({ chart: renderChart, strike: renderStrike, overview: renderOverview, chips: renderChips, settle: renderSettle, rent: renderRent, inst: renderInst, verify: () => { if (window.Guide) Guide.score(); if (window.WS) WS.renderVerify(); }, about: () => {} })[S.tab](m);
   $('#footAsof').textContent = `未平倉資料日 ${S.eod.asof}`;
 }
 
@@ -636,12 +772,12 @@ async function pollLive() {
 
 document.addEventListener('DOMContentLoaded', () => {
   let saved = null; try { saved = localStorage.getItem('theme'); } catch (e) {}
-  const theme = saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  const theme = saved || 'light'; // 預設比照 TradingView 的淺色版面
   document.documentElement.dataset.theme = theme;
   $('#theme').onclick = () => {
     const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch (e) {}
-    themeChart(); render();
+    themeChart(); themeStrike(); render();
   };
   $('#tabs').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -650,6 +786,16 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.tab').forEach(t => t.hidden = t.id !== S.tab);
     render();
     if (S.tab === 'chart') loadKline();
+  };
+  $('#sK').onchange = e => { ST.k = +e.target.value; ST.err = ''; render(); };
+  $('#sQuick').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const m = model(); ST.k = { atm: m.atm.k, call: m.callWall.k, put: m.putWall.k }[b.dataset.q]; ST.err = ''; render();
+  };
+  $('#sTf').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    ST.tf = +b.dataset.tf; ST.dirty = ST.reset = true;
+    $('#sTf').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); render();
   };
   const seg = (id, key, attr, num) => $(id).onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -662,7 +808,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#settleSlider').oninput = render;
   ['#rPut', '#rCall', '#rWing', '#rLots'].forEach(id => $(id).addEventListener('change', render));
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollLive(); pollTick(); loadKline(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollLive(); pollTick(); loadKline(); loadStrike(); } });
   $('#kTf').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     K.tf = b.dataset.tf === 'D' ? 'D' : +b.dataset.tf;
@@ -678,6 +824,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadEod(true);
   setInterval(pollTick, 3000);
   setInterval(loadKline, 30000);
+  setInterval(loadStrike, 20000);
   setInterval(pollLive, 15000);
   setInterval(() => loadEod(false), 10 * 60 * 1000);
 });

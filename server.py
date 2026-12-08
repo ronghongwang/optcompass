@@ -17,17 +17,23 @@ import datetime as dt
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+import analytics
+import qfr
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
 DATA = os.path.join(ROOT, "data")
 KBAR_DIR = os.path.join(DATA, "kbar")
+FLOW_DIR = os.path.join(DATA, "flow")
 os.makedirs(KBAR_DIR, exist_ok=True)
+os.makedirs(FLOW_DIR, exist_ok=True)
 
 
 def load_env():
@@ -367,9 +373,9 @@ def near_symbol():
     return best["SymbolID"].rsplit("-", 1)[0]
 
 
-def mis_bars(sym, mt):
+def mis_bars(sym, mt, suffix=("-F", "-M")):
     """期交所當盤 1 分 K。來源只有時分（且標的是該分鐘的結束時間），由現在往回推日期。"""
-    ticks = mis("getChartData1M", {"SymbolID": sym + ("-M" if mt else "-F"), "MarketType": str(mt)}).get("Ticks") or []
+    ticks = mis("getChartData1M", {"SymbolID": sym + suffix[mt], "MarketType": str(mt)}).get("Ticks") or []
 
     def valid(t):
         hm, wd = t.hour * 60 + t.minute, t.weekday()
@@ -428,6 +434,26 @@ def build_kline():
             "ts": now_tpe().isoformat(timespec="seconds")}
 
 
+def build_kline_before(before):
+    """比 before（牆上秒數）更早的 1 分 K，一次往前 12 個日曆日；圖表往左捲動時分段載入。"""
+    end = dt.datetime.fromtimestamp(before, dt.timezone.utc).date()
+    bars = {}
+
+    def safe(d):
+        try:
+            return kbar_day(d)
+        except Exception:
+            return []
+
+    with concurrent.futures.ThreadPoolExecutor(6) as ex:
+        for lst in ex.map(safe, [end - dt.timedelta(days=i) for i in range(0, 13)]):
+            for b in lst:
+                if b[0] < before:
+                    bars[b[0]] = b
+    return {"bars": [bars[k] for k in sorted(bars)], "more": bool(os.environ.get("FINMIND_TOKEN")) and
+            (now_tpe().date() - end).days < analytics.HIST_DAYS}
+
+
 def fetch_tick():
     if os.environ.get("FINMIND_TOKEN"):
         try:
@@ -454,6 +480,226 @@ def fetch_tick():
             "high": num(q["CHighPrice"]), "low": num(q["CLowPrice"]), "ref": num(q["CRefPrice"]),
             "vol": int(num(q["CTotalVolume"])), "bid": num(q.get("CBidPrice1")), "ask": num(q.get("CAskPrice1")),
             "time": str(t), "t": wall_ts(t), "source": "期交所行情"}
+
+
+# ---------- 單一履約價：權利金分 K、主動買賣力道、未平倉逐日 ----------
+# 分 K 列格式：[ts, 開, 高, 低, 收, 量, 主動買量, 主動賣量]
+# 逐筆資料沒有內外盤欄位（量為雙邊合計），以「成交價比上一筆高＝主動買、低＝主動賣、平盤沿用前一筆方向」推估。
+_flow_lock = threading.Lock()
+_flow_mem = {}
+
+
+def agg_ticks(rows):
+    rows.sort(key=lambda r: r["date"])
+    out, state, base = {}, {}, {}
+    for r in rows:
+        s = r["date"]
+        b = base.get(s[:10])
+        if b is None:
+            b = base[s[:10]] = calendar.timegm(time.strptime(s[:10], "%Y-%m-%d"))
+        ts = b + int(s[11:13]) * 3600 + int(s[14:16]) * 60
+        code, key = r["contract_date"], f"{int(r['ExercisePrice'])}{r['PutCall'][:1].upper()}"
+        p, v = r["price"], r["volume"]
+        st = state.setdefault((code, key), [None, 0])
+        if st[0] is not None and p != st[0]:
+            st[1] = 1 if p > st[0] else -1
+        st[0] = p
+        buy, sell = (v if st[1] > 0 else 0), (v if st[1] < 0 else 0)
+        ser = out.setdefault(code, {}).setdefault(key, [])
+        if ser and ser[-1][0] == ts:
+            x = ser[-1]
+            x[2], x[3], x[4] = max(x[2], p), min(x[3], p), p
+            x[5] += v
+            x[6] += buy
+            x[7] += sell
+        else:
+            ser.append([ts, p, p, p, p, v, buy, sell])
+    for sers in out.values():  # 逐筆檔的量是買＋賣雙邊合計，折半才等於成交口數
+        for ser in sers.values():
+            for x in ser:
+                for i in (5, 6, 7):
+                    x[i] = x[i] // 2 if x[i] % 2 == 0 else x[i] / 2
+    return out
+
+
+def flow_day(d, code, key):
+    """某日曆日、某合約某履約價（如 40250C）的逐筆彙總分 K。整日算完後依合約分檔存放，之後只讀檔。"""
+    dirp = os.path.join(FLOW_DIR, str(d))
+
+    def from_disk():
+        f = os.path.join(dirp, code + ".json")
+        if not os.path.exists(f):
+            return []
+        with open(f, encoding="utf-8") as fh:
+            return json.load(fh).get(key, [])
+
+    done = os.path.join(dirp, "_done")
+    if os.path.exists(done):
+        return from_disk()
+    if d.weekday() == 6 or not os.environ.get("FINMIND_TOKEN"):
+        return []
+    with _flow_lock:  # 一次只彙總一天，避免同時載入多日逐筆吃光記憶體
+        if os.path.exists(done):
+            return from_disk()
+        hit = _flow_mem.get(d)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1].get(code, {}).get(key, [])
+        try:
+            agg = agg_ticks(finmind("TaiwanOptionTick", "TXO", str(d)))
+        except Exception:
+            agg = {}
+        age = (now_tpe().date() - d).days
+        if (agg and age >= 1) or age >= 3:
+            os.makedirs(dirp, exist_ok=True)
+            for c, ser in agg.items():
+                with open(os.path.join(dirp, c + ".json"), "w", encoding="utf-8") as fh:
+                    json.dump(ser, fh, separators=(",", ":"))
+            open(done, "w").close()
+            _flow_mem.pop(d, None)
+        else:
+            _flow_mem.clear()
+            _flow_mem[d] = (time.time(), agg)
+        return agg.get(code, {}).get(key, [])
+
+
+def opt_symbols(code):
+    """(履約價, C/P) → 期交所行情網代號（不含 -O/-N 盤別）。"""
+    base = {"SymbolType": "O", "KindID": "1", "CID": "TXO", "RowSize": "全部", "PageNo": "",
+            "SortColumn": "", "AscDesc": "A", "ExpireMonth": code}
+    for mt in (0, 1):
+        ql = mis("getQuoteListOption", dict(base, MarketType=str(mt))).get("QuoteList") or []
+        if ql:
+            return {f"{int(num(q['StrikePrice']))}{q['CP']}": q["SymbolID"].rsplit("-", 1)[0] for q in ql}
+    return {}
+
+
+def build_oi_hist():
+    """各合約各履約價的盤後未平倉逐日序列：{合約: {40250C: [[日期, 未平倉, 成交量, 結算價], …]}}"""
+    start = str(now_tpe().date() - dt.timedelta(days=45))
+    out = {}
+    for r in finmind("TaiwanOptionDaily", "TXO", start):
+        if r["trading_session"] != "position":
+            continue
+        key = f"{int(r['strike_price'])}{'C' if r['call_put'] == 'call' else 'P'}"
+        out.setdefault(r["contract_date"], {}).setdefault(key, []).append(
+            [r["date"], r["open_interest"], r["volume"], r["settlement_price"] or r["close"]])
+    for ser in out.values():
+        for lst in ser.values():
+            lst.sort()
+    return out
+
+
+def build_strike(code, k):
+    today = now_tpe().date()
+    days = [today - dt.timedelta(days=i) for i in range(5, -1, -1)]
+    try:
+        syms = cached(("optsym", code), 3600, lambda: opt_symbols(code))
+    except Exception:
+        syms = {}
+    try:
+        hist = cached("oihist", EOD_TTL, build_oi_hist).get(code, {})
+    except Exception:
+        hist = {}
+    bars, live_from = {}, None
+    for cp in "CP":
+        key = f"{k}{cp}"
+        ser = {}
+        for d in days:
+            for b in flow_day(d, code, key):
+                ser[b[0]] = b
+        last_tick = max(ser) if ser else 0
+        sym = syms.get(key)
+        if sym:  # 逐筆尚未涵蓋的時段（當盤）用期交所 1 分 K 補上，方向以分 K 收盤價漲跌推估
+            live = {}
+            for mt in (1, 0):
+                try:
+                    for b in mis_bars(sym, mt, ("-O", "-N")):
+                        if b[0] > last_tick and b[5]:
+                            live[b[0]] = b
+                except Exception:
+                    pass
+            prev, way = (ser[last_tick][4] if ser else None), 0
+            for ts in sorted(live):
+                b = live[ts]
+                ref = b[4] - prev if prev is not None and b[4] != prev else b[4] - b[1]
+                if ref:
+                    way = 1 if ref > 0 else -1
+                prev = b[4]
+                ser[ts] = b + [b[5] if way > 0 else 0, b[5] if way < 0 else 0]
+            if live and (live_from is None or min(live) < live_from):
+                live_from = min(live)
+        bars[cp] = [ser[t] for t in sorted(ser)]
+    return {"contract": code, "k": k, "bars": bars, "live_from": live_from,
+            "oi": {cp: hist.get(f"{k}{cp}", []) for cp in "CP"},
+            "tick": bool(os.environ.get("FINMIND_TOKEN")), "ts": now_tpe().isoformat(timespec="seconds")}
+
+
+
+# ---------- QFR 趨勢偵測（核心計算在 qfr.py，這裡只準備 K 線並輸出公開狀態） ----------
+QFR_TFS = {"1": 20, "5": 45, "15": 100, "60": 180}  # 各週期取用的日曆天數（超過 11 天的部分只讀已存檔的分 K）
+
+
+def _kbar_cached(d):
+    f = os.path.join(KBAR_DIR, f"{d}.json")
+    if not os.path.exists(f):
+        return []
+    with open(f, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _agg(bars, tf):
+    """與前端 aggregate() 相同的分 K 歸併規則（日盤從 08:45 起算）。"""
+    out = []
+    for b in bars:
+        day = b[0] // 86400 * 86400
+        hm = (b[0] - day) // 60
+        base = 525 if 525 <= hm < 825 else 0
+        t = day + (base + (hm - base) // tf * tf) * 60
+        if out and out[-1][0] == t:
+            c = out[-1]
+            c[2], c[3], c[4] = max(c[2], b[2]), min(c[3], b[3]), b[4]
+        else:
+            out.append([t, b[1], b[2], b[3], b[4]])
+    return out
+
+
+def _daily_history():
+    """由已存檔的分 K 還原日盤日 K，補足盤後資料不夠長的暖機區間。"""
+    out = []
+    for name in sorted(os.listdir(KBAR_DIR)):
+        try:
+            d = dt.date.fromisoformat(name[:-5])
+        except ValueError:
+            continue
+        day0 = calendar.timegm(d.timetuple())
+        bars = [b for b in _kbar_cached(d) if 525 <= (b[0] - day0) // 60 < 825]
+        if bars:
+            out.append([day0, bars[0][1], max(b[2] for b in bars), min(b[3] for b in bars), bars[-1][4]])
+    return out
+
+
+def build_qfr(tf):
+    if tf == "D":
+        days = {b[0]: b for b in cached("qfr_daily", 600, _daily_history)}
+        for f in get_eod()["fut"]:
+            t = calendar.timegm(dt.date.fromisoformat(f["date"]).timetuple())
+            days[t] = [t, f["o"], f["h"], f["l"], f["c"]]
+        candles = [days[k] for k in sorted(days)]
+    else:
+        recent = cached("kline", 20, build_kline)["bars"]
+        today, bars = now_tpe().date(), {}
+        first = recent[0][0] if recent else wall_now()
+        for i in range(11, QFR_TFS[tf] + 1):
+            for b in _kbar_cached(today - dt.timedelta(days=i)):
+                if b[0] < first:
+                    bars[b[0]] = b
+        n = int(tf)
+        candles = _agg([bars[k] for k in sorted(bars)] + recent, n)
+        while candles and candles[-1][0] + n * 60 > wall_now():  # 未收完的 K 不進引擎
+            candles.pop()
+    params = qfr.load_params(tf, symbol="TXF", market="TAIFEX")
+    states, events = qfr.run(candles, params, "TXF", tf)
+    return qfr.public(states, events, params, "TXF", tf)
 
 
 def wall_now():
@@ -486,15 +732,41 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/eod":
                 return self.send_json(get_eod())
+            qs = urllib.parse.parse_qs(u.query)
             if u.path == "/api/kline":
+                before = qs.get("before", [""])[0]
+                if before.isdigit():
+                    b = int(before)
+                    return self.send_json(cached(("klb", b), 3600, lambda: build_kline_before(b)))
                 return self.send_json(cached("kline", 20, build_kline))
+            if u.path == "/api/qfr":
+                tf = qs.get("tf", [""])[0]
+                if tf != "D" and tf not in QFR_TFS:
+                    return self.send_json({"error": "tf 參數錯誤"}, 400)
+                return self.send_json(cached(("qfr", tf), 15, lambda: build_qfr(tf)))
+            if u.path == "/api/history":
+                return self.send_json(cached("history", 15, analytics.history))
+            if u.path == "/api/insight":
+                return self.send_json(cached("insight", 60, analytics.scorecard))
+            if u.path == "/api/flow":
+                code = qs.get("contract", [""])[0]
+                if not code.isalnum():
+                    return self.send_json({"error": "contract 參數錯誤"}, 400)
+                return self.send_json(cached(("flow", code), 20, lambda: analytics.flow(code)))
             if u.path == "/api/tick":
                 return self.send_json(dict(cached("tick", 2, fetch_tick), now=wall_now()))
             if u.path == "/api/live":
-                code = urllib.parse.parse_qs(u.query).get("contract", [""])[0]
+                code = qs.get("contract", [""])[0]
                 if code not in {c["code"] for c in get_eod()["contracts"]}:
                     return self.send_json({"error": "contract 參數錯誤"}, 400)
                 return self.send_json(get_live(code))
+            if u.path == "/api/strike":
+                q = urllib.parse.parse_qs(u.query)
+                code, ks = q.get("contract", [""])[0], q.get("k", [""])[0]
+                c = next((c for c in get_eod()["contracts"] if c["code"] == code), None)
+                if not c or not ks.isdigit() or int(ks) not in {int(s[0]) for s in c["strikes"]}:
+                    return self.send_json({"error": "contract 或 k 參數錯誤"}, 400)
+                return self.send_json(cached(("strike", code, int(ks)), 20, lambda: build_strike(code, int(ks))))
         except Exception as e:
             return self.send_json({"error": str(e)}, 502)
         return super().do_GET()
@@ -508,5 +780,6 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8765"))
     host = os.environ.get("HOST", "127.0.0.1")  # 上線時設 HOST=0.0.0.0
+    analytics.start(sys.modules[__name__])
     print(f"期權羅盤已啟動：http://{host}:{port}", flush=True)
     ThreadingHTTPServer((host, port), Handler).serve_forever()
