@@ -6,7 +6,19 @@
 <title>期權羅盤｜台指選擇權籌碼分析</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="workspace.css">
+<meta name="description" content="台指選擇權未平倉、三大法人與支撐壓力驗證，一眼看懂今日籌碼。">
+<meta name="theme-color" content="#ffffff">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="期權羅盤">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="guide.css">
+<link rel="stylesheet" href="pwa.css">
 </head>
 <body>
 <header class="top">
@@ -21,17 +33,21 @@
   </div>
 </header>
 
-<nav class="tabs" id="tabs">
-  <button data-tab="overview" class="on">今日重點</button>
-  <button data-tab="chart">走勢圖</button>
-  <button data-tab="inst">大戶動向</button>
-  <button data-tab="verify">預測力驗證</button>
-  <button data-tab="chips">籌碼分佈</button>
-  <button data-tab="strike">履約價走勢</button>
-  <button data-tab="settle">結算試算</button>
-  <button data-tab="rent">收租試算</button>
-  <button data-tab="about">名詞與說明</button>
+<nav class="tabs" id="tabs" aria-label="主要分頁">
+  <button data-tab="overview" class="on"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5l2.2 5.5-2.2 5.5-2.2-5.5z"/></svg>今日重點</button>
+  <button data-tab="chart"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 8h0M12 3v18M17 6v14"/><rect x="5" y="8" width="4" height="7" rx="1"/><rect x="10" y="6" width="4" height="9" rx="1"/><rect x="15" y="10" width="4" height="6" rx="1"/></svg>走勢圖</button>
+  <button data-tab="inst"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/></svg>大戶動向</button>
+  <button data-tab="verify"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>預測力驗證</button>
+  <button type="button" id="tabMore" class="tab-more" aria-haspopup="true" aria-expanded="false" aria-controls="tabsMore"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>更多</button>
+  <div class="tabs-more" id="tabsMore">
+    <button data-tab="chips">籌碼分佈</button>
+    <button data-tab="strike">履約價走勢</button>
+    <button data-tab="settle">結算試算</button>
+    <button data-tab="rent">收租試算</button>
+    <button data-tab="about">名詞與說明</button>
+  </div>
 </nav>
+<div class="offline" id="offline" role="status" hidden>目前離線，顯示的是上次載入的資料</div>
 
 <main id="main">
   <div class="loading" id="loading">載入期交所資料中…（首次約需 10–20 秒）</div>
@@ -348,9 +364,16 @@
 </main>
 
 <footer>資料來源：臺灣期貨交易所公開資料 · <span id="footAsof"></span> · 僅供研究，非投資建議</footer>
+<div class="install" id="install" role="region" aria-label="安裝 App" hidden>
+  <img src="icons/icon-192.png" width="36" height="36" alt="">
+  <span id="installText"></span>
+  <button class="btn" id="installGo" type="button">安裝</button>
+  <button class="install-x" id="installX" type="button" aria-label="不再顯示">✕</button>
+</div>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 <script src="guide.js"></script>
 <script src="workspace.js"></script>
+<script src="pwa.js"></script>
 </body>
 </html>

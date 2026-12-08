@@ -661,6 +661,7 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadHist(); loadFlow(); loadQfr(); } });
     applySide(); sideTab(opt.tab);
     loadHist();
-    setInterval(loadHist, 60000); setInterval(loadFlow, 30000); setInterval(loadQfr, 20000);
+    const every = (fn, ms) => setInterval(() => { if (!document.hidden) fn(); }, ms);
+    every(loadHist, 60000); every(loadFlow, 30000); every(loadQfr, 20000);
   });
 })();
