@@ -708,6 +708,8 @@ def wall_now():
 
 # ---------- HTTP ----------
 class Handler(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json"}
+
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=WEB, **kw)
 

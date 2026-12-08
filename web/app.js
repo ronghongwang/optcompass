@@ -435,6 +435,7 @@ function initChart() {
   if (!LC) { el.innerHTML = '<p class="note">圖表元件載入失敗，請重新整理頁面。</p>'; return false; }
   K.chart = LC.createChart(el, {
     autoSize: true, crosshair: { mode: LC.CrosshairMode.Normal },
+    handleScroll: { vertTouchDrag: false }, // 手指上下滑交給頁面捲動，左右滑才平移圖表
     localization: { locale: 'zh-TW', priceFormatter: p => fmt(p) },
     timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 14 },
     rightPriceScale: { scaleMargins: { top: .08, bottom: .2 } },
@@ -635,6 +636,7 @@ function initStrikeChart() {
   if (!LC) { el.innerHTML = '<p class="note">圖表元件載入失敗，請重新整理頁面。</p>'; return false; }
   ST.chart = LC.createChart(el, {
     autoSize: true, crosshair: { mode: LC.CrosshairMode.Normal },
+    handleScroll: { vertTouchDrag: false }, // 手指上下滑交給頁面捲動，左右滑才平移圖表
     localization: { locale: 'zh-TW' }, timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 4 },
   });
   const px = { lineWidth: 2, priceFormat: { type: 'price', precision: 1, minMove: 0.1 }, priceLineVisible: false };
@@ -822,9 +824,10 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   $('#kPine').onclick = copyPine;
   loadEod(true);
-  setInterval(pollTick, 3000);
-  setInterval(loadKline, 30000);
-  setInterval(loadStrike, 20000);
-  setInterval(pollLive, 15000);
+  const every = (fn, ms) => setInterval(() => { if (!document.hidden) fn(); }, ms); // 在背景時不輪詢，省電省流量
+  every(pollTick, 3000);
+  every(loadKline, 30000);
+  every(loadStrike, 20000);
+  every(pollLive, 15000);
   setInterval(() => loadEod(false), 10 * 60 * 1000);
 });

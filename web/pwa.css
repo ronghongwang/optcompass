@@ -1,0 +1,94 @@
+/* PWA 與手機版體驗：安全區域、觸控、底部導覽、安裝與離線提示 */
+:root { color-scheme: dark; --nav-h: 0px; --sab: env(safe-area-inset-bottom, 0px); }
+:root[data-theme="light"] { color-scheme: light; }
+html { -webkit-tap-highlight-color: transparent; }
+button, select, a, summary, label { touch-action: manipulation; }
+.ti, .tab-more { display: none; }
+.tabs-more { display: contents; }
+
+/* 瀏海／圓角螢幕：橫向時左右留白，底部避開 Home 指示條 */
+.top { padding-top: max(12px, env(safe-area-inset-top)); padding-right: max(16px, env(safe-area-inset-right)); }
+.tabs { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+body.ws-on main { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+footer { padding-bottom: calc(30px + var(--sab)); }
+.hpop.modal { max-height: calc(100dvh - 40px - var(--nav-h)); }
+
+/* 裝成 App 後：介面外框不可選字，避免長按跳出選取 */
+.standalone .top, .standalone .tabs, .standalone .ws-bar, .standalone .ws-rail { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* 觸控裝置：輸入框 16px 以免 iOS 聚焦時自動放大，點擊目標加大 */
+@media (pointer: coarse) {
+  select, input[type=number] { font-size: 16px; min-height: 44px; }
+  .icon { width: 44px; height: 44px; }
+  .btn { min-height: 44px; }
+  .seg button { min-height: 36px; padding: 6px 13px; }
+  .klayers button { min-height: 36px; padding: 6px 13px; }
+  .ws-btn, .ws-tool, .ws-range button, .ws-range-btn { min-height: 36px; }
+  .clist button { padding: 12px 4px; }
+  .hp-x { width: 40px; height: 40px; right: 4px; top: 4px; }
+  .slider { height: 44px; }
+}
+
+.offline { position: sticky; top: 0; z-index: 7; padding: 6px 16px; text-align: center; font-size: 12.5px;
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--text); border-bottom: 1px solid var(--line); }
+
+.install { position: fixed; z-index: 30; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
+  bottom: calc(var(--nav-h) + var(--sab) + 12px); max-width: 460px; margin: 0 auto;
+  display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.3); font-size: 13px; }
+.install img { border-radius: 8px; flex: none; }
+.install span { flex: 1; min-width: 0; }
+.install .btn { flex: none; }
+.install-x { flex: none; width: 40px; height: 40px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 8px; }
+
+/* ---------- 手機直向：精簡頁首 + 底部導覽 ---------- */
+@media (max-width: 700px) {
+  :root { --nav-h: 58px; }
+  body { padding-bottom: calc(var(--nav-h) + var(--sab)); }
+
+  .top, body.ws-on .top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px;
+    padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+  .brand { white-space: nowrap; }
+  .brand small { display: none; }
+  .brand b { font-size: 16px; }
+  .controls { display: contents; }
+  .controls .live { grid-area: 1 / 2; justify-self: end; max-width: 100%; min-width: 0; }
+  .controls .live span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .controls .live .dot { flex: none; }
+  .controls .icon { grid-area: 1 / 3; }
+  .controls .sel { grid-area: 2 / 1 / 3 / 4; }
+  .controls .sel span { flex: none; }
+  .controls .sel select { flex: 1; min-width: 0; }
+  main { padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
+
+  .tabs, body.ws-on .tabs { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 25; overflow: visible;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; align-items: stretch;
+    height: calc(var(--nav-h) + var(--sab)); padding: 0 env(safe-area-inset-right) var(--sab) env(safe-area-inset-left);
+    background: var(--panel); border-bottom: 0; border-top: 1px solid var(--line); }
+  .tabs > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    padding: 4px 2px; border-radius: 0; font-size: 11px; line-height: 1.2; min-width: 0; }
+  .tabs > button.on, .tabs:has(.tabs-more .on) > .tab-more { background: none; color: var(--brand); font-weight: 600; }
+  .ti { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .tab-more .ti circle { fill: currentColor; stroke: none; }
+
+  .tabs-more { display: none; position: absolute; right: max(8px, env(safe-area-inset-right)); bottom: calc(100% + 8px); width: min(220px, calc(100vw - 16px));
+    padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+  .tabs.open .tabs-more { display: grid; }
+  .tabs-more button { text-align: left; padding: 0 14px; min-height: 46px; font-size: 14px; border-radius: 8px; }
+  .tabs-more button.on { background: var(--panel2); color: var(--brand); }
+
+  /* 走勢圖：面板切換列改成貼在面板上方，不和底部導覽疊在一起 */
+  .ws-body, .ws-body.noside { display: flex; flex-direction: column; }
+  .ws-rail { order: 1; position: sticky; top: 0; bottom: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px 0; }
+  .ws-rail button { width: auto; flex: 1; min-height: 44px; }
+  .ws-side { order: 2; border-top: 0; }
+  .ws-main { height: calc(100dvh - var(--nav-h) - var(--sab) - 190px); min-height: 340px; }
+  .ws-bar { padding: 6px 12px; }
+  .ws-menu { max-height: calc(100dvh - var(--nav-h) - 200px); overflow-y: auto; }
+  .tablewrap { max-height: 70dvh; -webkit-overflow-scrolling: touch; }
+}
+@media (max-width: 700px) {
+  .ws-range button, .ws-range-btn { white-space: nowrap; padding: 4px 8px; }
+  .ws-clock { display: none; }
+}
