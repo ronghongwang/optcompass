@@ -346,7 +346,7 @@ function renderInst() {
 }
 
 /* ---------- TradingView 走勢圖：把籌碼位置投影到 K 線上 ---------- */
-const K = { chart: null, candle: null, vol: null, prof: null, lines: [], bars: [], tf: 5, sig: '', m: null, lv: [], src: '',
+const K = { chart: null, candle: null, vol: null, prof: null, lines: [], bars: [], tf: 5, fillAt: 0, sig: '', m: null, lv: [], src: '',
             layers: { wall: true, pain: true, sd: true, prof: true, fit: true } };
 const cssv = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; };
@@ -508,7 +508,11 @@ function applyTick() {
     if (!K.bars.length) return;
     const mt = Math.floor(t.t / 60) * 60, last = K.bars[K.bars.length - 1];
     if (mt === last[0]) { last[2] = Math.max(last[2], t.last); last[3] = Math.min(last[3], t.last); last[4] = t.last; last[5] += t.dv || 0; }
-    else if (mt > last[0] && t.fresh) K.bars.push([mt, t.last, t.last, t.last, t.last, t.dv || 0]);
+    else if (mt > last[0] && t.fresh) {
+      // 與上一根之間有漏掉的分鐘（分頁在背景、斷線、切到別的分頁）：立刻向後端回補，不等 30 秒輪詢
+      if (mt - last[0] > 60 && Date.now() - K.fillAt > 20000) { K.fillAt = Date.now(); loadKline(); }
+      K.bars.push([mt, t.last, t.last, t.last, t.last, t.dv || 0]);
+    }
     else return;
     t.dv = 0;
   }
@@ -811,6 +815,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ['#rPut', '#rCall', '#rWing', '#rLots'].forEach(id => $(id).addEventListener('change', render));
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollLive(); pollTick(); loadKline(); loadStrike(); } });
+  addEventListener('online', () => { pollTick(); loadKline(); }); // 網路恢復：補回斷線期間的 K 線
   $('#kTf').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     K.tf = b.dataset.tf === 'D' ? 'D' : +b.dataset.tf;
