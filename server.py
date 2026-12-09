@@ -32,7 +32,9 @@ WEB = os.path.join(ROOT, "web")
 DATA = os.path.join(ROOT, "data")
 KBAR_DIR = os.path.join(DATA, "kbar")
 FLOW_DIR = os.path.join(DATA, "flow")
+LIVE_DIR = os.path.join(DATA, "kbar_live")
 os.makedirs(KBAR_DIR, exist_ok=True)
+os.makedirs(LIVE_DIR, exist_ok=True)
 os.makedirs(FLOW_DIR, exist_ok=True)
 
 
@@ -330,14 +332,7 @@ def wall_ts(t):
     return calendar.timegm(t.timetuple())
 
 
-def kbar_day(d):
-    """某日曆日的近月台指期 1 分 K（FinMind）。已過去的日子存檔，不再重抓。"""
-    f = os.path.join(KBAR_DIR, f"{d}.json")
-    if os.path.exists(f):
-        with open(f, encoding="utf-8") as fh:
-            return json.load(fh)
-    if d.weekday() == 6 or not os.environ.get("FINMIND_TOKEN"):
-        return []
+def _finmind_kbars(d):
     rows = [r for r in finmind("TaiwanFuturesKBar", "TX", str(d)) if "/" not in r["contract_date"]]
     vol = {}
     for r in rows:
@@ -352,11 +347,103 @@ def kbar_day(d):
             bars.append([wall_ts(dt.datetime(d.year, d.month, d.day, hh, mm)),
                          r["open"], r["high"], r["low"], r["close"], r["volume"]])
         bars.sort()
-    age = (now_tpe().date() - d).days
-    if (bars and age >= 1) or age >= 3:
-        with open(f, "w", encoding="utf-8") as fh:
-            json.dump(bars, fh)
     return bars
+
+
+# ---------- 分 K 回補 ----------
+# FinMind 的夜盤分 K 常晚一兩天才補齊，而期交所行情只留「當盤」與「上一盤」。
+# 所以：(1) 期交所的當盤分 K 一拿到就依日曆日落地存檔（kbar_live），不會因換盤而消失；
+#       (2) FinMind 的日檔要「收到該日最後一段」才定案，未完整前持續重抓，缺的分鐘先用落地檔補上。
+_kbar_ok = set()    # 已定案的日子（本次啟動內不再檢查）
+_kbar_try = {}      # 未定案的日子 → (上次抓取時間, FinMind 分 K)
+_live_lock = threading.Lock()
+
+
+def _read_json(f):
+    try:
+        with open(f, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _write_json(f, obj):
+    tmp = f"{f}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(obj, fh)
+    os.replace(tmp, f)
+
+
+def _day_complete(d, bars):
+    """該日曆日的分 K 是否已收到最後一段：平日到夜盤 23:59，週六只有夜盤後半（到 05:00）。"""
+    if not bars:
+        return False
+    hm = (bars[-1][0] - calendar.timegm(d.timetuple())) // 60
+    return hm >= (270 if d.weekday() == 5 else 1410)
+
+
+def save_live(bars):
+    """把期交所當盤分 K 依日曆日併入 kbar_live 存檔。"""
+    by = {}
+    for b in bars:
+        by.setdefault(dt.datetime.fromtimestamp(b[0], dt.timezone.utc).date(), []).append(b)
+    with _live_lock:
+        for d, lst in by.items():
+            f = os.path.join(LIVE_DIR, f"{d}.json")
+            old = _read_json(f) or []
+            m = {b[0]: b for b in old}
+            m.update((b[0], b) for b in lst)
+            merged = [m[k] for k in sorted(m)]
+            if merged != old:
+                _write_json(f, merged)
+
+
+def record_live():
+    """抓期交所夜盤、日盤的當盤分 K 並落地；由背景採集器定時呼叫，也供 K 線端點使用。"""
+    sym = near_symbol()
+    out = []
+    for mt in (1, 0):
+        out += mis_bars(sym, mt)
+    save_live(out)
+    return sym, out
+
+
+def kbar_day(d):
+    """某日曆日的近月台指期 1 分 K：FinMind 為主，未齊的分鐘用期交所落地檔補。完整後才定案存檔。"""
+    f = os.path.join(KBAR_DIR, f"{d}.json")
+    saved = _read_json(f) if os.path.exists(f) else None
+    if saved is not None and (d in _kbar_ok or _day_complete(d, saved)):
+        return saved
+    age = (now_tpe().date() - d).days
+    bars = saved or []
+    if d.weekday() != 6 and os.environ.get("FINMIND_TOKEN"):
+        hit = _kbar_try.get(d)
+        if not hit or time.time() - hit[0] >= (20 if age <= 0 else 600):
+            try:
+                fresh = _finmind_kbars(d)
+            except Exception:
+                fresh = hit[1] if hit else []
+            hit = _kbar_try[d] = (time.time(), fresh)
+        if len(hit[1]) >= len(bars):
+            bars = hit[1]
+    final = age >= 1 and (_day_complete(d, bars) or age >= 4)
+    lf = os.path.join(LIVE_DIR, f"{d}.json")
+    if not _day_complete(d, bars):
+        m = {b[0]: b for b in _read_json(lf) or []}
+        m.update((b[0], b) for b in bars)  # 同一分鐘以 FinMind 為準
+        merged = [m[k] for k in sorted(m)]
+    else:
+        merged = bars
+    if final:  # 定案：FinMind 已完整，或等了 4 天仍不齊（連假前無夜盤等），連同落地檔一起存
+        if merged != saved:
+            _write_json(f, merged)
+        _kbar_ok.add(d)
+        _kbar_try.pop(d, None)
+        if os.path.exists(lf):
+            os.remove(lf)
+    elif age >= 1 and bars and bars != saved:
+        _write_json(f, bars)  # 未定案：先存 FinMind 目前有的，之後持續回補
+    return merged
 
 
 def near_symbol():
@@ -422,10 +509,9 @@ def build_kline():
                 bars[b[0]] = b
     sym, src = None, "FinMind"
     try:
-        sym = near_symbol()
-        for mt in (1, 0):
-            for b in mis_bars(sym, mt):
-                bars.setdefault(b[0], b)
+        sym, live = record_live()
+        for b in live:
+            bars.setdefault(b[0], b)
         src = "FinMind＋期交所" if os.environ.get("FINMIND_TOKEN") else "期交所"
     except Exception:
         if not bars:

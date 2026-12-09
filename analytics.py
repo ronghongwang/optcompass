@@ -227,7 +227,7 @@ def day_bars(d):
             b = srv.kbar_day(d)
         except Exception:
             b = []
-        if (srv.now_tpe().date() - d).days >= 2:
+        if d in srv._kbar_ok:  # 已定案（不會再回補）的日子才留在記憶體
             if len(_bar_cache) > 400:
                 _bar_cache.clear()
             _bar_cache[d] = b
@@ -846,8 +846,15 @@ def worker():
 
 
 def collector():
+    rec = 0
     while True:
         t = time.time()
+        if t - rec >= 300:  # 每 5 分鐘把期交所當盤分 K 落地，沒人開網頁也不會漏掉換盤前的資料
+            rec = t
+            try:
+                srv.record_live()
+            except Exception as e:
+                state["record_err"] = f"{type(e).__name__}: {e}"
         try:
             if state["ready"]:
                 collect_once()
