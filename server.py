@@ -34,7 +34,9 @@ KBAR_DIR = os.path.join(DATA, "kbar")
 FLOW_DIR = os.path.join(DATA, "flow")
 LIVE_DIR = os.path.join(DATA, "kbar_live")
 os.makedirs(KBAR_DIR, exist_ok=True)
+SNAP_DIR = os.path.join(DATA, "kbar_snap")
 os.makedirs(LIVE_DIR, exist_ok=True)
+os.makedirs(SNAP_DIR, exist_ok=True)
 os.makedirs(FLOW_DIR, exist_ok=True)
 
 
@@ -350,12 +352,38 @@ def _finmind_kbars(d):
     return bars
 
 
+def _finmind_tick_bars(d):
+    """由 FinMind 期貨逐筆成交聚合出近月 1 分 K（與 TaiwanFuturesKBar 的開高低收量一致，但早一兩天入庫）。"""
+    rows = [r for r in finmind("TaiwanFuturesTick", "TX", str(d)) if "/" not in r["contract_date"]]
+    vol = {}
+    for r in rows:
+        vol[r["contract_date"]] = vol.get(r["contract_date"], 0) + r["volume"]
+    if not vol:
+        return []
+    near, base, out = max(vol, key=vol.get), calendar.timegm(d.timetuple()), {}
+    for r in sorted((r for r in rows if r["contract_date"] == near), key=lambda r: r["date"]):
+        x, px, v = r["date"], r["price"], r["volume"]
+        hm = int(x[11:13]) * 60 + int(x[14:16])
+        if hm in (300, 825):  # 05:00、13:45 的收盤集合競價：併入最後一分鐘
+            hm -= 1
+        ts = base + hm * 60
+        b = out.get(ts)
+        if b:
+            b[2], b[3], b[4], b[5] = max(b[2], px), min(b[3], px), px, b[5] + v
+        else:
+            out[ts] = [ts, px, px, px, px, v]
+    return [out[k] for k in sorted(out)]
+
+
 # ---------- 分 K 回補 ----------
-# FinMind 的夜盤分 K 常晚一兩天才補齊，而期交所行情只留「當盤」與「上一盤」。
-# 所以：(1) 期交所的當盤分 K 一拿到就依日曆日落地存檔（kbar_live），不會因換盤而消失；
-#       (2) FinMind 的日檔要「收到該日最後一段」才定案，未完整前持續重抓，缺的分鐘先用落地檔補上。
+# FinMind 的分 K（尤其夜盤）常晚一兩天才補齊，期交所行情只留「當盤」與「上一盤」，且雲端主機不一定連得到。
+# 同一分鐘依可信度取用：FinMind 分 K ＞ FinMind 逐筆聚合 ＞ 期交所當盤分 K ＞ 即時快照累積。
+#   (1) 日檔要「收到該日最後一段」才定案，未完整前持續重抓 FinMind 分 K 與逐筆（收盤後數小時內就有）；
+#   (2) 期交所的當盤分 K 一拿到就依日曆日落地存檔（kbar_live），不會因換盤而消失；
+#   (3) 盤中由背景執行緒把即時快照累積成分 K（kbar_snap），連不到期交所時當盤也有資料。
 _kbar_ok = set()    # 已定案的日子（本次啟動內不再檢查）
-_kbar_try = {}      # 未定案的日子 → (上次抓取時間, FinMind 分 K)
+_kbar_try = {}      # 未定案的日子 → (上次抓取時間, FinMind 分 K＋逐筆聚合)
+_tick_try = {}      # 未定案的日子 → (上次抓取時間, 逐筆聚合的分 K)
 _live_lock = threading.Lock()
 
 
@@ -382,18 +410,25 @@ def _day_complete(d, bars):
     return hm >= (270 if d.weekday() == 5 else 1410)
 
 
-def save_live(bars):
-    """把期交所當盤分 K 依日曆日併入 kbar_live 存檔。"""
+def _layer(*layers):
+    """依序疊合多組分 K，同一分鐘以後面的為準。"""
+    m = {}
+    for lst in layers:
+        m.update((b[0], b) for b in lst or [])
+    return [m[k] for k in sorted(m)]
+
+
+def save_live(bars, folder=None):
+    """把分 K 依日曆日併入落地檔（預設 kbar_live：期交所當盤分 K）。"""
+    folder = folder or LIVE_DIR
     by = {}
     for b in bars:
         by.setdefault(dt.datetime.fromtimestamp(b[0], dt.timezone.utc).date(), []).append(b)
     with _live_lock:
         for d, lst in by.items():
-            f = os.path.join(LIVE_DIR, f"{d}.json")
+            f = os.path.join(folder, f"{d}.json")
             old = _read_json(f) or []
-            m = {b[0]: b for b in old}
-            m.update((b[0], b) for b in lst)
-            merged = [m[k] for k in sorted(m)]
+            merged = _layer(old, lst)
             if merged != old:
                 _write_json(f, merged)
 
@@ -408,8 +443,32 @@ def record_live():
     return sym, out
 
 
+def _finmind_day(d, age):
+    """FinMind 該日的分 K；未齊時用逐筆聚合補上。未定案的日子有節流：分 K 當日 20 秒、過去日 10 分鐘。"""
+    hit = _kbar_try.get(d)
+    if hit and time.time() - hit[0] < (20 if age <= 0 else 600):
+        return hit[1]
+    try:
+        bars = _finmind_kbars(d)
+    except Exception:
+        bars = []
+    if not _day_complete(d, bars) and age <= 7:
+        th = _tick_try.get(d)
+        if not th or time.time() - th[0] >= (300 if age <= 0 else 600):  # 逐筆檔較大，當日 5 分鐘抓一次
+            try:
+                tb = _finmind_tick_bars(d)
+            except Exception:
+                tb = th[1] if th else []
+            th = _tick_try[d] = (time.time(), tb)
+        bars = _layer(th[1], bars)
+    if hit and len(hit[1]) > len(bars):  # 這次抓取失敗或變少：沿用上次的
+        bars = hit[1]
+    _kbar_try[d] = (time.time(), bars)
+    return bars
+
+
 def kbar_day(d):
-    """某日曆日的近月台指期 1 分 K：FinMind 為主，未齊的分鐘用期交所落地檔補。完整後才定案存檔。"""
+    """某日曆日的近月台指期 1 分 K：FinMind 為主，未齊的分鐘用落地檔補。完整後才定案存檔。"""
     f = os.path.join(KBAR_DIR, f"{d}.json")
     saved = _read_json(f) if os.path.exists(f) else None
     if saved is not None and (d in _kbar_ok or _day_complete(d, saved)):
@@ -417,30 +476,21 @@ def kbar_day(d):
     age = (now_tpe().date() - d).days
     bars = saved or []
     if d.weekday() != 6 and os.environ.get("FINMIND_TOKEN"):
-        hit = _kbar_try.get(d)
-        if not hit or time.time() - hit[0] >= (20 if age <= 0 else 600):
-            try:
-                fresh = _finmind_kbars(d)
-            except Exception:
-                fresh = hit[1] if hit else []
-            hit = _kbar_try[d] = (time.time(), fresh)
-        if len(hit[1]) >= len(bars):
-            bars = hit[1]
+        fresh = _finmind_day(d, age)
+        if len(fresh) >= len(bars):
+            bars = fresh
     final = age >= 1 and (_day_complete(d, bars) or age >= 4)
-    lf = os.path.join(LIVE_DIR, f"{d}.json")
-    if not _day_complete(d, bars):
-        m = {b[0]: b for b in _read_json(lf) or []}
-        m.update((b[0], b) for b in bars)  # 同一分鐘以 FinMind 為準
-        merged = [m[k] for k in sorted(m)]
-    else:
-        merged = bars
+    local = [os.path.join(x, f"{d}.json") for x in (SNAP_DIR, LIVE_DIR)]
+    merged = bars if _day_complete(d, bars) else _layer(*(_read_json(x) for x in local), bars)
     if final:  # 定案：FinMind 已完整，或等了 4 天仍不齊（連假前無夜盤等），連同落地檔一起存
         if merged != saved:
             _write_json(f, merged)
         _kbar_ok.add(d)
         _kbar_try.pop(d, None)
-        if os.path.exists(lf):
-            os.remove(lf)
+        _tick_try.pop(d, None)
+        for x in local:
+            if os.path.exists(x):
+                os.remove(x)
     elif age >= 1 and bars and bars != saved:
         _write_json(f, bars)  # 未定案：先存 FinMind 目前有的，之後持續回補
     return merged
@@ -566,6 +616,45 @@ def fetch_tick():
             "high": num(q["CHighPrice"]), "low": num(q["CLowPrice"]), "ref": num(q["CRefPrice"]),
             "vol": int(num(q["CTotalVolume"])), "bid": num(q.get("CBidPrice1")), "ask": num(q.get("CAskPrice1")),
             "time": str(t), "t": wall_ts(t), "source": "期交所行情"}
+
+
+# ---------- 即時快照累積成分 K ----------
+_snap = {"id": None, "vol": 0, "t": 0, "pending": {}, "saved": 0}
+
+
+def snap_once():
+    """把最新一筆即時成交併入當分鐘的 K；每 10 秒或換分鐘時寫入 kbar_snap。"""
+    tk = cached("tick", 2, fetch_tick)
+    t, S = tk["t"], _snap
+    if wall_now() - t > 180 or t <= S["t"] or not tk["last"]:
+        return  # 不在盤中，或沒有新成交
+    # 成交量取累計量的差；剛啟動或中斷超過 2 分鐘時差額不屬於這一分鐘，不計
+    dv = tk["vol"] - S["vol"] if S["id"] == tk["id"] and t - S["t"] <= 120 and tk["vol"] >= S["vol"] else 0
+    S.update(id=tk["id"], vol=tk["vol"], t=t)
+    m, px = t // 60 * 60, tk["last"]
+    if m % 86400 // 60 in (300, 825):  # 收盤集合競價：併入最後一分鐘
+        m -= 60
+    b = S["pending"].get(m)
+    if b:
+        b[2], b[3], b[4], b[5] = max(b[2], px), min(b[3], px), px, b[5] + dv
+    else:
+        S["pending"][m] = [m, px, px, px, px, dv]
+    if len(S["pending"]) > 1 or time.time() - S["saved"] >= 10:
+        save_live(list(S["pending"].values()), SNAP_DIR)
+        S["pending"] = {m: S["pending"][m]}
+        S["saved"] = time.time()
+
+
+def snap_loop():
+    while True:
+        wait = 30
+        try:
+            if analytics.in_session():
+                wait = 5
+                snap_once()
+        except Exception:
+            pass
+        time.sleep(wait)
 
 
 # ---------- 單一履約價：權利金分 K、主動買賣力道、未平倉逐日 ----------
@@ -869,5 +958,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8765"))
     host = os.environ.get("HOST", "127.0.0.1")  # 上線時設 HOST=0.0.0.0
     analytics.start(sys.modules[__name__])
+    threading.Thread(target=snap_loop, daemon=True).start()
     print(f"期權羅盤已啟動：http://{host}:{port}", flush=True)
     ThreadingHTTPServer((host, port), Handler).serve_forever()
