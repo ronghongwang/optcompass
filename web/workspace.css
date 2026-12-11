@@ -42,13 +42,22 @@ body.ws-on footer { display: none; }
 .ws-chart .tvchart { position: absolute; inset: 0; width: auto; height: auto; }
 .ws-chart.tool .tvchart { cursor: crosshair; }
 .ws-leg { position: absolute; left: 10px; right: 76px; top: 6px; z-index: 3; pointer-events: none; font-size: 12.5px; }
-.lg { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; line-height: 1.75; color: var(--muted); }
+/* 圖例比照 TradingView：每列一個半透明底的小標籤，壓在 K 線上也讀得清楚 */
+#wsLegend { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.lg { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; line-height: 1.7; color: var(--muted); max-width: 100%;
+  padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--bg) 78%, transparent); }
 .lg .nm { color: var(--text); }
 .lg.main .nm { font-size: 14px; font-weight: 600; }
+.lg.main .nm small { font-weight: 400; color: var(--muted); font-size: 12px; }
+.lg .ohlc { display: inline-flex; flex-wrap: wrap; gap: 0 8px; }
+.lg .ov i { font-style: normal; margin-right: 3px; }
 .lg.off { opacity: .5; }
 .lg b { font-weight: 600; }
 .lg .eye { pointer-events: auto; border: 0; background: none; padding: 0 2px; cursor: pointer; color: var(--muted); font-size: 12px; }
 .lg .eye:hover { color: var(--text); }
+.lg-tog { pointer-events: auto; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--muted);
+  border-radius: 4px; padding: 0 7px; min-height: 20px; font-size: 11px; line-height: 18px; cursor: pointer; }
+.lg-tog:hover { color: var(--text); border-color: var(--muted); }
 .lg .sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 2px; }
 .org { color: var(--accent); }
 .ws-tip { position: absolute; z-index: 4; pointer-events: none; background: var(--panel2); border: 1px solid var(--muted);
@@ -161,8 +170,7 @@ body.ws-on footer { display: none; }
   .ws-rail .ws-gap { display: none; }
   .ws-asof { display: none; }
   .ws-leg { right: 66px; font-size: 11.5px; }
-  .lg:not(.main) > :not(.eye):not(.nm) { display: none; }
-  .lg { line-height: 1.5; }
+  .lg { line-height: 1.55; }
 }
 
 /* QFR 趨勢偵測狀態卡 */
