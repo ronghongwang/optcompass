@@ -348,6 +348,7 @@ function renderInst() {
 /* ---------- TradingView 走勢圖：把籌碼位置投影到 K 線上 ---------- */
 const K = { chart: null, candle: null, vol: null, prof: null, lines: [], bars: [], tf: 5, fillAt: 0, sig: '', m: null, lv: [], src: '',
             layers: { wall: true, pain: true, sd: true, prof: true, fit: true } };
+const narrow = () => innerWidth < 700; // 手機寬度：標籤用短名稱、右側留白縮小
 const cssv = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; };
 
@@ -403,15 +404,15 @@ class OIProfile {
     const h = Math.max(2, Math.min(9, px * mult * 0.42));
     const vis = [...acc.values()].filter(r => { const y = Y(r.k); return y != null && y > -10 && y < size.height + 10; });
     const max = Math.max(1, ...vis.map(r => Math.max(r.coi, r.poi)));
-    const W = Math.min(size.width * 0.3, 240), call = cssv('--call'), put = cssv('--put');
+    const nw = narrow(), W = Math.min(size.width * (nw ? .2 : .3), 240), lab = nw ? .45 : .15, call = cssv('--call'), put = cssv('--put'); // 窄螢幕橫條縮短、只標最大的幾檔
     ctx.font = '10px -apple-system, "PingFang TC", sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (const r of vis) {
       const y = Y(r.k), wc = r.coi / max * W, wp = r.poi / max * W;
-      ctx.fillStyle = rgba(call, .5); ctx.fillRect(size.width - wc, y - h, wc, h);
-      ctx.fillStyle = rgba(put, .5); ctx.fillRect(size.width - wp, y, wp, h);
+      ctx.fillStyle = rgba(call, .38); ctx.fillRect(size.width - wc, y - h, wc, h);
+      ctx.fillStyle = rgba(put, .38); ctx.fillRect(size.width - wp, y, wp, h);
       if (h >= 4) {
-        if (r.coi >= max * .15) { ctx.fillStyle = call; ctx.fillText(fmt(r.coi), size.width - wc - 4, y - h / 2); }
-        if (r.poi >= max * .15) { ctx.fillStyle = put; ctx.fillText(fmt(r.poi), size.width - wp - 4, y + h / 2); }
+        if (r.coi >= max * lab) { ctx.fillStyle = call; ctx.fillText(fmt(r.coi), size.width - wc - 4, y - h / 2); }
+        if (r.poi >= max * lab) { ctx.fillStyle = put; ctx.fillText(fmt(r.poi), size.width - wp - 4, y + h / 2); }
       }
     }
   }
@@ -421,9 +422,12 @@ function themeChart() {
   if (!K.chart) return;
   const up = cssv('--up'), dn = cssv('--down');
   K.chart.applyOptions({
-    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: true,
+    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: true, fontSize: narrow() ? 11 : 12,
               fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif' },
-    grid: { vertLines: { color: rgba(cssv('--line'), .5) }, horzLines: { color: rgba(cssv('--line'), .5) } },
+    grid: { vertLines: { color: rgba(cssv('--line'), .45) }, horzLines: { color: rgba(cssv('--line'), .45) } },
+    // 十字線比照 TradingView：灰色虛線，座標軸上的標籤用品牌藍底
+    crosshair: { vertLine: { color: rgba(cssv('--muted'), .7), width: 1, style: 3, labelBackgroundColor: cssv('--brand') },
+                 horzLine: { color: rgba(cssv('--muted'), .7), width: 1, style: 3, labelBackgroundColor: cssv('--brand') } },
     rightPriceScale: { borderColor: cssv('--line') }, timeScale: { borderColor: cssv('--line') },
   });
   K.candle.applyOptions({ upColor: up, borderUpColor: up, wickUpColor: up, downColor: dn, borderDownColor: dn, wickDownColor: dn });
@@ -437,8 +441,8 @@ function initChart() {
     autoSize: true, crosshair: { mode: LC.CrosshairMode.Normal },
     handleScroll: { vertTouchDrag: false }, // 手指上下滑交給頁面捲動，左右滑才平移圖表
     localization: { locale: 'zh-TW', priceFormatter: p => fmt(p) },
-    timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 14 },
-    rightPriceScale: { scaleMargins: { top: .08, bottom: .2 } },
+    timeScale: { timeVisible: true, secondsVisible: false, rightOffset: narrow() ? 5 : 14 },
+    rightPriceScale: { scaleMargins: { top: .1, bottom: .22 } },
   });
   K.candle = K.chart.addSeries(LC.CandlestickSeries, {
     priceFormat: { type: 'price', precision: 0, minMove: 1 },
@@ -452,7 +456,7 @@ function initChart() {
     },
   });
   K.vol = K.chart.addSeries(LC.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
-  K.chart.priceScale('vol').applyOptions({ scaleMargins: { top: .86, bottom: 0 } });
+  K.chart.priceScale('vol').applyOptions({ scaleMargins: { top: .84, bottom: 0 } });
   K.prof = new OIProfile(); K.candle.attachPrimitive(K.prof);
   K.chart.subscribeCrosshairMove(p => {
     const b = p && p.seriesData && p.seriesData.get(K.candle);
@@ -487,7 +491,7 @@ function chartBars(tail) {
   }
   return aggregate(tail ? K.bars.slice(-300) : K.bars, K.tf);
 }
-const volBar = b => ({ time: b.time, value: b.v, color: rgba(cssv(b.close >= b.open ? '--up' : '--down'), .35) });
+const volBar = b => ({ time: b.time, value: b.v, color: rgba(cssv(b.close >= b.open ? '--up' : '--down'), .5) });
 
 function setChartData(reset) {
   if (!K.chart || !S.eod) return;
@@ -497,7 +501,7 @@ function setChartData(reset) {
   if (window.WS) WS.onData(data);
   if (reset) {
     const n = data.length, show = K.tf === 'D' ? 45 : K.tf === 60 ? 110 : 160;
-    K.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + 14 });
+    K.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + (narrow() ? 5 : 14) });
     K.chart.priceScale('right').applyOptions({ autoScale: true });
   }
 }
@@ -553,13 +557,14 @@ function renderChart(m) {
   if (!K.chart && !initChart()) return;
   K.m = m; K.lv = levels(m);
   const on = K.lv.filter(l => K.layers[l.g] && (l.main || K.layers.sub));
-  const sig = S.code + '|' + on.map(l => l.title + l.price).join(',');
+  const nw = narrow(), short = t => !nw ? t : t.replace(/Call 牆/g, 'C 牆').replace(/Put 牆/g, 'P 牆').replace(/最大痛點/g, '痛點').replace(/Call #/g, 'C').replace(/Put #/g, 'P');
+  const sig = S.code + '|' + nw + '|' + on.map(l => l.title + l.price).join(',');
   if (sig !== K.sig) { // 價位有變才重畫橫線
     K.sig = sig;
     K.lines.forEach(l => K.candle.removePriceLine(l)); K.lines = [];
     for (const l of mergeLevels(on, '／')) K.lines.push(K.candle.createPriceLine({
       price: l.price, color: cssv(l.c), lineWidth: l.main && l.g !== 'sd' ? 2 : 1,
-      lineStyle: l.g === 'sd' ? 1 : l.g === 'pain' ? 2 : l.main ? 0 : 3, axisLabelVisible: true, title: l.title }));
+      lineStyle: l.g === 'sd' ? 1 : l.g === 'pain' ? 2 : l.main ? 0 : 3, axisLabelVisible: true, title: short(l.title) }));
   }
   K.prof.rows = m.rows.filter(r => r.coi || r.poi); K.prof.F = m.F; K.prof.on = K.layers.prof;
   if (K.prof.req) K.prof.req();

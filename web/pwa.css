@@ -4,6 +4,7 @@
 html { -webkit-tap-highlight-color: transparent; }
 button, select, a, summary, label { touch-action: manipulation; }
 .ti, .tab-more { display: none; }
+html, body { overscroll-behavior-y: none; } /* 裝成 App 後不要整頁橡皮筋回彈、誤觸下拉重新整理 */
 .tabs-more { display: contents; }
 
 /* 瀏海／圓角螢幕：橫向時左右留白，底部避開 Home 指示條 */
@@ -83,9 +84,51 @@ footer { padding-bottom: calc(30px + var(--sab)); }
   .ws-rail { order: 1; position: sticky; top: 0; bottom: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px 0; }
   .ws-rail button { width: auto; flex: 1; min-height: 44px; }
   .ws-side { order: 2; border-top: 0; }
-  .ws-main { height: calc(100dvh - var(--nav-h) - var(--sab) - 190px); min-height: 340px; }
-  .ws-bar { padding: 6px 12px; }
-  .ws-menu { max-height: calc(100dvh - var(--nav-h) - 200px); overflow-y: auto; }
+  /* 走勢圖頁首縮成一列：羅盤圖示｜合約｜報價狀態｜深淺色，把高度讓給圖表 */
+  body.ws-on .top { grid-template-columns: auto minmax(0, 1fr) auto auto; padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; }
+  body.ws-on .brand > div, body.ws-on .controls .sel span { display: none; }
+  body.ws-on .controls .sel { grid-area: 1 / 2; }
+  body.ws-on .controls .live { grid-area: 1 / 3; padding: 6px 9px; }
+  body.ws-on .controls .icon { grid-area: 1 / 4; }
+  body.ws-on .controls .sel select { min-height: 40px; padding: 6px 8px; }
+  body.ws-on .controls .icon { width: 40px; height: 40px; }
+
+  /* 工具列兩列：報價＋指標按鈕，下面一整列週期切換（好按） */
+  .ws { --ws-h: max(340px, calc(100dvh - var(--nav-h) - var(--sab) - max(6px, env(safe-area-inset-top)) - 148px)); }
+  .ws-main { height: var(--ws-h); min-height: 0; }
+  .ws-bar { padding: 6px 12px; gap: 6px 8px; }
+  .ws-bar .kquote { flex: 1; min-width: 0; flex-wrap: nowrap; white-space: nowrap; gap: 8px; }
+  .ws-bar .kquote > span:first-child, .ws-bar .kquote > span:last-child:not(.chg) { display: none; }
+  .ws-bar .kquote b { font-size: 21px; }
+  .ws-bar .kquote .chg { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+  .ws-bar .seg { order: 5; flex: 0 0 100%; display: flex; }
+  .ws-bar .seg button { flex: 1; padding: 6px 0; }
+  .ws-bar .ws-gap, .lbl-l { display: none; }
+  .ws-pop { position: static; }
+  /* 指標選單改成底部彈出面板 */
+  .ws-menu { position: fixed; z-index: 24; top: auto; left: 0; right: 0; bottom: calc(var(--nav-h) + var(--sab)); width: auto;
+    max-height: min(70dvh, 520px); overflow-y: auto; padding: 16px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left));
+    border-radius: 16px 16px 0 0; border-width: 1px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.35); }
+  .ws-menu::before { content: ""; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: -6px auto 12px; }
+  .ws-params { grid-template-columns: repeat(3, 1fr); }
+
+  /* 繪圖工具浮在圖表左側，不佔版面 */
+  .ws-body { position: relative; }
+  .ws-tools { position: absolute; z-index: 4; left: 6px; top: calc(var(--ws-h) * .54); flex-direction: column; gap: 2px; padding: 3px;
+    border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--panel) 86%, transparent);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .ws-tool { width: 36px; height: 36px; }
+
+  /* 圖例：字縮小，開高低收自成一列 */
+  .ws-leg { left: 6px; right: 60px; top: 4px; font-size: 11px; }
+  .lg { padding: 0 4px; gap: 0 7px; }
+  .lg.main .nm { font-size: 12.5px; flex: 0 0 100%; }
+  .lg.main .nm small { display: none; }
+  .lg .ohlc { gap: 0 6px; }
+  .lg .eye { font-size: 14px; padding: 2px 6px 2px 0; }
+  .lg-tog { min-height: 24px; line-height: 22px; padding: 0 9px; }
+  .ws-foot { overflow-x: auto; scrollbar-width: none; padding: 3px 6px; }
+  .ws-foot::-webkit-scrollbar { display: none; }
   .tablewrap { max-height: 70dvh; -webkit-overflow-scrolling: touch; }
 }
 @media (max-width: 700px) {

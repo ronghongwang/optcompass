@@ -63,7 +63,7 @@
         <button data-tf="D">日</button>
       </div>
       <div class="ws-pop">
-        <button class="ws-btn" id="wsIndBtn" aria-haspopup="true" aria-expanded="false">指標與圖層 ▾</button>
+        <button class="ws-btn" id="wsIndBtn" aria-haspopup="true" aria-expanded="false">指標<span class="lbl-l">與圖層</span> ▾</button>
         <div class="ws-menu" id="wsMenu" hidden>
           <h4>QFR 趨勢偵測</h4>
           <div class="klayers" id="wsQfr">
@@ -83,8 +83,9 @@
             <button data-l="prof" class="on">OI 分佈</button>
             <button data-l="fit" class="on" title="自動縮放時把主要籌碼價位納入畫面">籌碼入鏡</button>
           </div>
-          <h4>歷史與驗證</h4>
+          <h4>均線、歷史與驗證</h4>
           <div class="klayers" id="wsLayers">
+            <button data-o="ma" title="收盤價的 5、20、60 根移動平均線">均線 MA5/20/60</button>
             <button data-o="hist" title="每個交易日盤後的 Call 牆、Put 牆、最大痛點，畫成隨時間變動的階梯線">歷史牆位</button>
             <button data-o="verdict" title="牆位被測試的位置：守＝守住、假＝假突破、失＝失守">驗證標記</button>
             <button data-o="events" title="牆位移動、大量建倉、失守後反應、結算、外資調整與盤中訊號">事件標記</button>
@@ -98,7 +99,7 @@
           </div>
         </div>
       </div>
-      <button class="ws-btn ws-help" type="button" data-guide="chart" data-title="走勢圖">？怎麼看</button>
+      <button class="ws-btn ws-help" type="button" data-guide="chart" data-title="走勢圖" aria-label="怎麼看走勢圖">？<span class="lbl-l">怎麼看</span></button>
       <span class="ws-gap"></span>
       <small class="ws-asof" id="kAsof"></small>
     </div>
