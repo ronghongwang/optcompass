@@ -25,7 +25,7 @@ function model() {
   });
   const lastFut = S.eod.fut[S.eod.fut.length - 1] || {};
   const lf = S.live && S.live.fut;
-  const tk = S.tick && Date.now() - S.tick.at < 20000 && S.tick.fresh ? S.tick : null; // FinMind 即時快照優先
+  const tk = S.tick && Date.now() - S.tick.at < 20000 && S.tick.fresh ? S.tick : null; // 即時快照優先
   const F = tk ? tk.last : lf ? lf.last : lastFut.c;
   const ref = tk ? tk.ref : lf ? lf.ref : (S.eod.fut[S.eod.fut.length - 2] || {}).c;
   // 籌碼牆只在現價 ±8% 內找，避免深價外的舊部位蓋過真正有意義的支撐壓力
@@ -422,7 +422,7 @@ function themeChart() {
   if (!K.chart) return;
   const up = cssv('--up'), dn = cssv('--down');
   K.chart.applyOptions({
-    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: true, fontSize: narrow() ? 11 : 12,
+    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: false, fontSize: narrow() ? 11 : 12,
               fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif' },
     grid: { vertLines: { color: rgba(cssv('--line'), .45) }, horzLines: { color: rgba(cssv('--line'), .45) } },
     // 十字線比照 TradingView：灰色虛線，座標軸上的標籤用品牌藍底
@@ -630,7 +630,7 @@ function themeStrike() {
   if (!ST.chart) return;
   const line = cssv('--line');
   ST.chart.applyOptions({
-    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: true, panes: { separatorColor: line },
+    layout: { background: { color: 'transparent' }, textColor: cssv('--muted'), attributionLogo: false, panes: { separatorColor: line },
               fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif' },
     grid: { vertLines: { color: rgba(line, .5) }, horzLines: { color: rgba(line, .5) } },
     rightPriceScale: { borderColor: line }, leftPriceScale: { borderColor: line, visible: true }, timeScale: { borderColor: line },
@@ -717,7 +717,7 @@ function renderStrike(m) {
   $('#sAsof').textContent = `${S.code}｜${fmt(ST.k)} · 更新 ${j.ts.slice(11, 19)}`;
   $('#sNote').textContent = (C.length || P.length ? '' : '這個履約價近 5 日沒有成交紀錄。') +
     `權利金上漲對買方有利、下跌對賣方有利。主動買／主動賣是以成交價較前一筆上漲或下跌推估（交易所不公布內外盤），屬近似值；累計值於每個交易日（夜盤 15:00 起）歸零。` +
-    (j.live_from ? `${hm(j.live_from)} 之後為期交所 1 分 K 推估的當盤資料。` : '') + (j.tick ? '' : '未設定 FINMIND_TOKEN，僅能顯示當盤。');
+    (j.live_from ? `${hm(j.live_from)} 之後為期交所 1 分 K 推估的當盤資料。` : '') + (j.tick ? '' : '尚未設定歷史資料來源，僅能顯示當盤。');
 
   const dates = [...new Set([...j.oi.C, ...j.oi.P].map(r => r[0]))].sort(), idx = Object.fromEntries(dates.map((d, i) => [d, i]));
   const by = cp => Object.fromEntries(j.oi[cp].map(r => [r[0], r]));

@@ -2,7 +2,7 @@
    - 介面檔案：先連網路（4 秒內沒回應就用快取），確保改版後馬上生效，離線也能開
    - 盤後資料 API：連不上時回傳上次成功的結果
    - 即時報價 API：一律走網路，不快取 */
-const CACHE = 'optcompass-v1';
+const CACHE = 'optcompass-v2';
 const SHELL = [
   './', 'style.css', 'workspace.css', 'guide.css', 'pwa.css',
   'vendor/lightweight-charts.standalone.production.js', 'app.js', 'guide.js', 'workspace.js', 'pwa.js',

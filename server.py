@@ -557,12 +557,12 @@ def build_kline():
         for lst in ex.map(safe, [today - dt.timedelta(days=i) for i in range(0, 11)]):
             for b in lst:
                 bars[b[0]] = b
-    sym, src = None, "FinMind"
+    sym, src = None, "歷史資料"
     try:
         sym, live = record_live()
         for b in live:
             bars.setdefault(b[0], b)
-        src = "FinMind＋期交所" if os.environ.get("FINMIND_TOKEN") else "期交所"
+        src = "歷史資料＋期交所" if os.environ.get("FINMIND_TOKEN") else "期交所"
     except Exception:
         if not bars:
             raise
@@ -599,7 +599,7 @@ def fetch_tick():
             return {"id": r["futures_id"], "last": r["close"], "open": r["open"], "high": r["high"], "low": r["low"],
                     "ref": round(r["close"] - r["change_price"], 2), "vol": r["total_volume"],
                     "bid": r["buy_price"], "ask": r["sell_price"],
-                    "time": r["date"][:19], "t": wall_ts(t), "source": "FinMind 即時"}
+                    "time": r["date"][:19], "t": wall_ts(t), "source": "即時快照"}
         except Exception:
             pass
     mt, _ = session_now()

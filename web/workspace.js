@@ -46,7 +46,7 @@
 
   /* ---------- QFR 趨勢偵測 ----------
      所有計算都在後端；這裡只把 /api/qfr 回傳的狀態畫出來：
-     趨勢線（後端開放時）、前段關鍵高低點、底部的趨勢方向色帶、突破標籤、價格位置底色、逆向穿越背景、狀態卡。 */
+     趨勢線（後端開放時）、前段關鍵高低點、突破標籤、價格位置底色、逆向穿越背景、狀態卡。 */
   const QCOL = '#a78bfa';
   const MSN = ['結構尚未成形', '區間震盪', '多方趨勢', '空方趨勢'], MSI = { UNKNOWN: 0, RANGE: 1, TREND_UP: 2, TREND_DOWN: 3 };
   const MSC = ['', 'acc', 'up', 'down'];
@@ -155,18 +155,17 @@
   function setQfr() {
     const Q = opt.qfr ? qOk() : null, D = W.data || [];
     if (W.bg && W.bg.req) W.bg.req();
-    if (!Q || !D.length) { W.s.qh.setData([]); W.s.ql.setData([]); W.s.qd.setData([]); W.s.qt.setData([]); return; }
-    const call = rgba(cssv('--up'), .85), put = rgba(cssv('--down'), .85), hi = [], lo = [], dir = [];
+    if (!Q || !D.length) { W.s.qh.setData([]); W.s.ql.setData([]); W.s.qt.setData([]); return; }
+    const hi = [], lo = [];
     let p = null;
     for (const b of D) {
       const t = b.time, r = qRow(t);
       // 價位改變的那一根把連接線設為透明，只留水平線段
       const pt = k => !r || r[k] == null || !opt.qfrRange ? { time: t } : p && p[k] != null && p[k] !== r[k] ? { time: t, value: r[k], color: 'transparent' } : { time: t, value: r[k] };
       hi.push(pt(3)); lo.push(pt(4));
-      if (r && r[2]) dir.push({ time: t, value: .5, color: r[2] === 1 ? call : put });
       p = r;
     }
-    W.s.qh.setData(hi); W.s.ql.setData(lo); W.s.qd.setData(dir);
+    W.s.qh.setData(hi); W.s.ql.setData(lo);
     // 趨勢線：後端有開放可畫圖數值時才有資料；只畫線，不顯示名稱與數值
     const line = [];
     if (opt.qfrLine && Q.line) for (const b of D) {
@@ -225,10 +224,6 @@
     W.s.qt = K.chart.addSeries(LC.LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
       autoscaleInfoProvider: () => null });
     W.bg = new QBg(); K.candle.attachPrimitive(W.bg);
-    // 趨勢方向色帶：固定高度的粗線，貼在主圖底部，顏色＝偏多／偏空
-    W.s.qd = K.chart.addSeries(LC.LineSeries, { priceScaleId: 'qfrdir', lineWidth: 4, priceLineVisible: false, lastValueVisible: false,
-      crosshairMarkerVisible: false, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }) });
-    K.chart.priceScale('qfrdir').applyOptions({ scaleMargins: { top: .975, bottom: 0 } });
     W.mk = new Badges(); K.candle.attachPrimitive(W.mk);
     K.chart.subscribeCrosshairMove(onMove);
     K.chart.subscribeClick(onClick);
@@ -274,7 +269,6 @@
     if (r) {
       if (opt.qfrRange && r[3] != null) W.s.qh.update({ time: b.time, value: r[3] });
       if (opt.qfrRange && r[4] != null) W.s.ql.update({ time: b.time, value: r[4] });
-      if (r[2]) W.s.qd.update({ time: b.time, value: .5, color: rgba(cssv(r[2] === 1 ? '--up' : '--down'), .85) });
     }
   };
 
@@ -563,7 +557,7 @@
       const ts = (c && c.touch) || (p && p.touch) || l.from;
       return `<button data-ts="${ts}"><span class="h"><span>${md(l.date)} 盤後 → ${md((c || p).ndate)}</span><span>${kindName(l.code)} ${l.code}</span><span>期貨 ${fmt(l.F)}</span></span>` +
         `<span class="vd">${item(c, 'Call')}${item(p, 'Put')}</span></button>`;
-    }).join('') || '<div class="ws-empty">尚無驗證紀錄（需要 FINMIND_TOKEN 取得歷史分 K）。</div>');
+    }).join('') || '<div class="ws-empty">尚無驗證紀錄（需要歷史分 K 資料）。</div>');
     renderFlow();
   }
 
