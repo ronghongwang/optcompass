@@ -26,6 +26,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import analytics
 import qfr
+import tracker
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
@@ -334,34 +335,46 @@ def wall_ts(t):
     return calendar.timegm(t.timetuple())
 
 
-def _finmind_kbars(d):
-    rows = [r for r in finmind("TaiwanFuturesKBar", "TX", str(d)) if "/" not in r["contract_date"]]
-    vol = {}
+def front_month(ts):
+    """牆上時間 ts 的近月台指期月份：最近一個還沒結算的月份，結算日的夜盤（15:00）起換到下個月。
+
+    不用成交量挑：結算日前後兩個月份的量很接近，會在同一個交易日中途換合約，把月份價差誤當成漲跌。
+    """
+    t = dt.datetime.fromtimestamp(ts, dt.timezone.utc)
+    d = t.date() + dt.timedelta(days=int(t.hour * 60 + t.minute >= 870))
+    y, m = d.year, d.month
+    if nth_weekday(y, m, 2, 3) < d:
+        y, m = (y, m + 1) if m < 12 else (y + 1, 1)
+    return f"{y}{m:02d}"
+
+
+def near_rows(rows, ts_of):
+    """只留近月合約的列；日盤與夜盤分開看。近月＝還有成交的最近月份，結算日因連假順延也不會認錯。"""
+    seg = {}
     for r in rows:
-        vol[r["contract_date"]] = vol.get(r["contract_date"], 0) + r["volume"]
-    bars = []
-    if vol:
-        near = max(vol, key=vol.get)
-        for r in rows:
-            if r["contract_date"] != near:
-                continue
-            hh, mm = int(r["minute"][:2]), int(r["minute"][3:5])
-            bars.append([wall_ts(dt.datetime(d.year, d.month, d.day, hh, mm)),
-                         r["open"], r["high"], r["low"], r["close"], r["volume"]])
-        bars.sort()
-    return bars
+        if len(r["contract_date"]) == 6 and r["volume"]:      # 排除價差與週契約
+            ts = ts_of(r)
+            seg.setdefault(ts % 86400 // 60 >= 870, []).append((ts, r))
+    out = []
+    for lst in seg.values():
+        near = min(r["contract_date"] for _, r in lst)
+        out += [(ts, r) for ts, r in lst if r["contract_date"] == near]
+    return out
+
+
+def _finmind_kbars(d):
+    base = calendar.timegm(d.timetuple())
+    rows = near_rows(finmind("TaiwanFuturesKBar", "TX", str(d)),
+                     lambda r: base + int(r["minute"][:2]) * 3600 + int(r["minute"][3:5]) * 60)
+    return sorted([ts, r["open"], r["high"], r["low"], r["close"], r["volume"]] for ts, r in rows)
 
 
 def _finmind_tick_bars(d):
     """由 FinMind 期貨逐筆成交聚合出近月 1 分 K（與 TaiwanFuturesKBar 的開高低收量一致，但早一兩天入庫）。"""
-    rows = [r for r in finmind("TaiwanFuturesTick", "TX", str(d)) if "/" not in r["contract_date"]]
-    vol = {}
-    for r in rows:
-        vol[r["contract_date"]] = vol.get(r["contract_date"], 0) + r["volume"]
-    if not vol:
-        return []
-    near, base, out = max(vol, key=vol.get), calendar.timegm(d.timetuple()), {}
-    for r in sorted((r for r in rows if r["contract_date"] == near), key=lambda r: r["date"]):
+    base, out = calendar.timegm(d.timetuple()), {}
+    rows = near_rows(finmind("TaiwanFuturesTick", "TX", str(d)),
+                     lambda r: base + int(r["date"][11:13]) * 3600 + int(r["date"][14:16]) * 60)
+    for r in sorted((r for _, r in rows), key=lambda r: r["date"]):
         x, px, v = r["date"], r["price"], r["volume"]
         hm = int(x[11:13]) * 60 + int(x[14:16])
         if hm in (300, 825):  # 05:00、13:45 的收盤集合競價：併入最後一分鐘
@@ -435,12 +448,17 @@ def save_live(bars, folder=None):
 
 def record_live():
     """抓期交所夜盤、日盤的當盤分 K 並落地；由背景採集器定時呼叫，也供 K 線端點使用。"""
-    sym = near_symbol()
-    out = []
-    for mt in (1, 0):
-        out += mis_bars(sym, mt)
+    listed, now = futures_symbols(), wall_now()
+    day, hm, out, used = now // 86400 * 86400, now % 86400 // 60, [], {}
+    # 行情網給的是「最近一盤」：日盤、夜盤各自用那一盤開盤當時的近月，結算日傍晚才不會拿下個月蓋掉日盤
+    for mt, start in ((1, 900), (0, 525)):
+        code = front_month((day if hm >= start else day - 86400) + start * 60)
+        sym = f"TXF{'ABCDEFGHIJKL'[int(code[4:]) - 1]}{code[3]}"
+        if sym in listed or not used:
+            used[mt] = sym if sym in listed else listed[0]
+            out += mis_bars(used[mt], mt)
     save_live(out)
-    return sym, out
+    return used.get(session_now()[0]) or used[1], out
 
 
 def _finmind_day(d, age):
@@ -496,18 +514,16 @@ def kbar_day(d):
     return merged
 
 
-def near_symbol():
-    """期交所行情網的近月台指期代號（不含 -F/-M 盤別），例如 TXFL6。"""
+def futures_symbols():
+    """期交所行情網上市中的台指期代號（不含 -F/-M 盤別，例如 TXFL6），成交量大的在前。"""
     base = {"SymbolType": "F", "KindID": "1", "CID": "TXF", "RowSize": "全部", "PageNo": "",
             "SortColumn": "", "AscDesc": "A", "MarketType": "0", "ExpireMonth": ""}
     ql = [q for q in mis("getQuoteList", base).get("QuoteList") or []
           if "/" not in q["SymbolID"] and not q["SymbolID"].startswith("TXF-")]
     if not ql:
         raise RuntimeError("查無台指期合約")
-    best = max(ql, key=lambda q: num(q["CTotalVolume"]))
-    if not num(best["CTotalVolume"]):
-        best = ql[0]
-    return best["SymbolID"].rsplit("-", 1)[0]
+    ql.sort(key=lambda q: -num(q["CTotalVolume"]))
+    return [q["SymbolID"].rsplit("-", 1)[0] for q in ql]
 
 
 def mis_bars(sym, mt, suffix=("-F", "-M")):
@@ -811,7 +827,7 @@ def build_strike(code, k):
 
 
 # ---------- QFR 趨勢偵測（核心計算在 qfr.py，這裡只準備 K 線並輸出公開狀態） ----------
-QFR_TFS = {"1": 20, "5": 45, "15": 100, "60": 180}  # 各週期取用的日曆天數（超過 11 天的部分只讀已存檔的分 K）
+QFR_TFS = {"1": 20, "5": 45, "15": 100, "60": 400}  # 60 分的趨勢基準收斂慢，歷史太短會讓關鍵高低點因起算日而不同。各週期取用的日曆天數（超過 11 天的部分只讀已存檔的分 K）
 
 
 def _kbar_cached(d):
@@ -828,6 +844,8 @@ def _agg(bars, tf):
     for b in bars:
         day = b[0] // 86400 * 86400
         hm = (b[0] - day) // 60
+        if hm in (300, 825):      # 05:00、13:45 的收盤集合競價屬於前一根，不另成一根
+            hm -= 1
         base = 525 if 525 <= hm < 825 else 0
         t = day + (base + (hm - base) // tf * tf) * 60
         if out and out[-1][0] == t:
@@ -853,6 +871,18 @@ def _daily_history():
     return out
 
 
+def minute_bars(days):
+    """最近 days 個日曆天的近月 1 分 K；超過 11 天的部分只讀已存檔的分 K。"""
+    recent = cached("kline", 20, build_kline)["bars"]
+    today, bars = now_tpe().date(), {}
+    first = recent[0][0] if recent else wall_now()
+    for i in range(11, days + 1):
+        for b in _kbar_cached(today - dt.timedelta(days=i)):
+            if b[0] < first:
+                bars[b[0]] = b
+    return [bars[k] for k in sorted(bars)] + recent
+
+
 def build_qfr(tf):
     if tf == "D":
         days = {b[0]: b for b in cached("qfr_daily", 600, _daily_history)}
@@ -861,15 +891,8 @@ def build_qfr(tf):
             days[t] = [t, f["o"], f["h"], f["l"], f["c"]]
         candles = [days[k] for k in sorted(days)]
     else:
-        recent = cached("kline", 20, build_kline)["bars"]
-        today, bars = now_tpe().date(), {}
-        first = recent[0][0] if recent else wall_now()
-        for i in range(11, QFR_TFS[tf] + 1):
-            for b in _kbar_cached(today - dt.timedelta(days=i)):
-                if b[0] < first:
-                    bars[b[0]] = b
         n = int(tf)
-        candles = _agg([bars[k] for k in sorted(bars)] + recent, n)
+        candles = _agg(minute_bars(QFR_TFS[tf]), n)
         while candles and candles[-1][0] + n * 60 > wall_now():  # 未收完的 K 不進引擎
             candles.pop()
     params = qfr.load_params(tf, symbol="TXF", market="TAIFEX")
@@ -925,6 +948,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(cached("history", 15, analytics.history))
             if u.path == "/api/insight":
                 return self.send_json(cached("insight", 60, analytics.scorecard))
+            if u.path == "/api/playbook":
+                return self.send_json(tracker.status())
             if u.path == "/api/flow":
                 code = qs.get("contract", [""])[0]
                 if not code.isalnum():
@@ -958,6 +983,7 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8765"))
     host = os.environ.get("HOST", "127.0.0.1")  # 上線時設 HOST=0.0.0.0
     analytics.start(sys.modules[__name__])
+    tracker.start(sys.modules[__name__])
     threading.Thread(target=snap_loop, daemon=True).start()
     print(f"期權羅盤已啟動：http://{host}:{port}", flush=True)
     ThreadingHTTPServer((host, port), Handler).serve_forever()

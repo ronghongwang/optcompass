@@ -5,12 +5,12 @@
   const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
   /* 圖層組合：一次切換週期與所有圖層。沒列出的圖層一律關閉。 */
-  const FLAGS = ['q60', 'qfr', 'qfrLine', 'qfrRange', 'qfrBrk', 'qfrZone', 'qfrRev', 'ma', 'hist', 'verdict', 'events', 'flow'];
+  const FLAGS = ['q60', 'qfr', 'qfrLine', 'qfrRange', 'qfrBrk', 'qfrZone', 'qfrRev', 'ma', 'hist', 'verdict', 'events', 'alerts', 'flow'];
   const LAYERS = ['wall', 'sub', 'pain', 'sd', 'prof', 'fit'];
   const PRESET = {
     plan:   { tf: '60', o: ['qfr', 'qfrLine', 'qfrRange', 'hist'], l: ['wall', 'pain', 'sd', 'prof', 'fit'] },
-    track:  { tf: '5',  o: ['q60', 'qfr', 'qfrLine', 'qfrBrk', 'flow'], l: ['wall', 'sd'] },
-    review: { tf: '15', o: ['q60', 'qfr', 'qfrLine', 'hist', 'verdict', 'events'], l: ['wall'] },
+    track:  { tf: '5',  o: ['q60', 'qfr', 'qfrLine', 'qfrBrk', 'alerts', 'flow'], l: ['wall', 'sd'] },
+    review: { tf: '15', o: ['q60', 'qfr', 'qfrLine', 'hist', 'verdict', 'events', 'alerts'], l: ['wall'] },
   };
   // 時段：日盤盤中預設「追蹤」，其餘時間預設「規劃」。同一時段內保留使用者自己的調整
   const slot = () => {
@@ -18,6 +18,7 @@
     return wk > 0 && wk < 6 && m >= 525 && m < 825 ? 'D' + d : 'N' + Math.floor((t - 825 * 60) / 86400);
   };
   const opt = Object.assign({ side: true, metric: 'net', tab: 'levels', chip: 'oi', legMin: true }, load('ws.opt2') || {});
+  if (opt.alerts == null) opt.alerts = opt.preset !== 'plan'; // 舊設定沒有這個圖層
   const usePreset = p => {
     for (const k of FLAGS) opt[k] = PRESET[p].o.includes(k);
     for (const k of LAYERS) K.layers[k] = PRESET[p].l.includes(k);
@@ -27,7 +28,7 @@
   K.tf = opt.tf === 'D' ? 'D' : +opt.tf;
   const keep = () => save('ws.opt2', opt);
   const W = window.WS = { hist: null, flow: null, old: [], more: true, busy: false, times: [], s: {}, mk: null, fmap: new Map(),
-                          last: {}, names: {}, q60: null, sheet: false, tool: null, anchor: null, lines: load('ws.lines') || [], lineObjs: [], evFilter: 'all', code: null, rows: null, sig: {}, opt };
+                          last: {}, names: {}, q60: null, sheet: false, tool: null, anchor: null, lines: load('ws.lines') || [], lineObjs: [], evFilter: 'alert', pb: null, code: null, rows: null, sig: {}, opt };
 
   const dts = d => Date.parse(d + 'T00:00:00Z') / 1000;
   const md = d => d.slice(5).replace('-', '/');
@@ -36,7 +37,7 @@
   const tdateTs = ts => { let d = Math.floor(ts / 86400); if (ts - d * 86400 >= 870 * 60) d++; while ((d + 4) % 7 === 6 || (d + 4) % 7 === 0) d++; return d * 86400; };
   const bucket = ts => { // 與 app.js aggregate() 相同的分 K 歸併規則
     if (K.tf === 'D') return tdateTs(ts);
-    const day = Math.floor(ts / 86400) * 86400, m = (ts - day) / 60, base = m >= 525 && m < 825 ? 525 : 0;
+    const day = Math.floor(ts / 86400) * 86400, m0 = (ts - day) / 60, m = m0 === 300 || m0 === 825 ? m0 - 1 : m0, base = m >= 525 && m < 825 ? 525 : 0;
     return day + (base + Math.floor((m - base) / K.tf) * K.tf) * 60;
   };
   const lastLE = (arr, v, key) => { // 最後一個 ≤ v 的索引
@@ -311,6 +312,7 @@
 
   function snap(ts) { const i = lastLE(W.times, bucket(ts)); return i < 0 ? null : W.times[i]; }
 
+  const ALK = { touch: '到價', cross: '越過', back: '收回' };
   function setMarkers() {
     if (!W.mk) return;
     const out = [], rows = famRows();
@@ -343,6 +345,18 @@
       if (opt.qfrBrk) for (const [t, d] of Q.breakouts) if (W.tset.has(t)) {
         const upw = d === 'UP';
         out.push({ time: t, id: 'q' + t, position: upw ? 'below' : 'above', color: upw ? call : put, text: upw ? '↑ 突破' : '↓ 跌破' });
+      }
+    }
+    if (opt.alerts && W.pb && W.times.length) {
+      const by = new Map(); // 同一根 K 的提醒合併；標在觸發的那根 5 分 K 上
+      for (const a of W.pb.alerts) {
+        if (a.ts <= W.times[0]) continue;
+        const t = snap(a.ts - 60); if (t != null) by.set(t, [...(by.get(t) || []), a]);
+      }
+      for (const [t, l] of by) {
+        const c = cssv('--blue'), a = l[0];
+        out.push({ time: t, id: 'a' + t, position: 'above', color: c, short: l.length > 1 ? String(l.length) : ALK[a.kind][0],
+                   text: l.length > 1 ? l.length + ' 則提醒' : ALK[a.kind] + ' ' + fmt(a.price) });
       }
     }
     if (on60()) for (const [t, d] of W.q60.breakouts) { // 標在 60 分 K 收完的那一根小週期 K
@@ -440,7 +454,7 @@
       return;
     }
     const id = p.hoveredObjectId;
-    if (typeof id === 'string' && id[0] === 'e') { sideTab('events'); hitEvents(+id.slice(1)); }
+    if (typeof id === 'string' && (id[0] === 'e' || id[0] === 'a')) { evFilter(id[0] === 'a' ? 'alert' : 'all'); sideTab('events'); hitEvents(+id.slice(1)); }
     else if (typeof id === 'string' && id[0] === 'v') sideTab('verify');
   }
 
@@ -554,6 +568,9 @@
     document.querySelectorAll('#chips > [data-c]').forEach(d => d.hidden = d.dataset.c !== c);
     renderPane();
   }
+  function evFilter(f) {
+    W.evFilter = f; $('#wsEvFilter').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.f === f)); renderSide();
+  }
   function hitEvents(t) {
     let first = null;
     document.querySelectorAll('#wsEvents button').forEach(b => { const on = +b.dataset.b === t; b.classList.toggle('hit', on); if (on && !first) first = b; });
@@ -626,8 +643,8 @@
   }
 
   function renderSide() {
-    renderUser(); renderWatch(); if (W.m) renderBrief(W.m); renderQfr(); renderDir(); renderPane();
-    if (!W.hist || !W.hist.state.ready) { const w = waiting(); set('#wsNow', w); set('#wsEvents', w); set('#wsVerdicts', w); set('#wsVerSum', ''); renderFlow(); return; }
+    renderUser(); renderWatch(); if (W.m) renderBrief(W.m); renderQfr(); renderDir(); renderPane(); renderTrack();
+    if (!W.hist || !W.hist.state.ready) { const w = waiting(); set('#wsNow', w); if (W.evFilter !== 'alert') set('#wsEvents', w); set('#wsVerdicts', w); set('#wsVerSum', ''); renderFlow(); return; }
     const H = W.hist, sfx = S.code.length === 6 ? 'M' : 'W';
     // 價位：本盤驗證＋同類牆位歷史表現
     const mine = H.verdicts.filter(v => v.code === S.code), last = mine.length ? mine[mine.length - 1].date : null;
@@ -646,11 +663,13 @@
 
     // 事件
     famRows();
+    if (W.evFilter !== 'alert') {
     const evs = H.events.filter(e => W.evFilter === 'all' || e.src === W.evFilter).slice(-250).reverse();
     set('#wsEvents', evs.length ? evs.map(e => `<button data-ts="${e.ts}" data-b="${snap(e.ts)}">` +
       `<span class="h"><span>${hm(e.ts)}</span><span class="vb">${e.src === 'live' ? '盤中' : '盤後'}・${evName(e)}</span>${e.code === 'TX' ? '' : `<span>${e.code}</span>`}</span>` +
       `<span class="t ${e.bias > 0 ? 'bull' : e.bias < 0 ? 'bear' : ''}">${e.title}</span><span class="d">${e.detail}</span></button>`).join('')
       : '<div class="ws-empty">目前沒有符合的事件。盤中訊號會在交易時段由採集器即時產生。</div>');
+    }
 
     // 驗證
     const rows = famRows(), vmap = new Map(H.verdicts.map(v => [v.date + v.code + v.kind, v]));
@@ -667,6 +686,70 @@
         `<span class="vd">${item(c, 'Call')}${item(p, 'Put')}</span></button>`;
     }).join('') || '<div class="ws-empty">尚無驗證紀錄（需要歷史分 K 資料）。</div>');
     renderFlow();
+  }
+
+  /* ---------- 盤中價位提醒：狀態、清單、提示音 ---------- */
+  const ALS = { far: '', near: '接近', touch: '已到價', cross: '已越過', back: '已收回' };
+  const TGS = { sent: 'Telegram 已送', pending: '送出中', sending: '送出中', late: '逾時未送', failed: 'Telegram 失敗', unknown: '不確定是否送達' };
+  function renderTrack() {
+    const P = W.pb;
+    if (!P) return set('#wsTrack', '<p>讀取盤中追蹤狀態…</p>');
+    const F = W.m && W.m.F || P.close;
+    let h = `<h4>盤中追蹤${P.ndate ? `・交易日 ${md(P.ndate)}・${P.code}` : ''}</h4>` +
+      `<p>${P.phase}${P.last_bar && !P.over ? `，判斷到 ${hm(P.last_bar)} 收完的 5 分 K` : ''}。</p>`;
+    if (P.err) h += '<p class="acc">追蹤程式發生錯誤，會自動重試。</p>';
+    if (P.levels && !P.over) h += P.levels.map(l => `<div class="vrow"><span>${l.name} <b>${fmt(l.price)}</b>${F ? ` <small>${sgn(l.price - F)} 點</small>` : ''}</span>` +
+      `<span class="vb ${l.status === 'far' ? '' : 'al'}">${ALS[l.status] || '未到'}</span></div>`).join('');
+    if (P.setups) h += `<p>另有 ${P.setups} 筆劇本觸發已存檔。劇本未通過驗證，只留紀錄，不發提醒。</p>`;
+    set('#wsTrack', h);
+    set('#wsTg', P.telegram ? 'Telegram：已設定' : 'Telegram：未設定（見「名詞與說明」）');
+    if (W.evFilter === 'alert') set('#wsEvents', P.alerts.map(a => `<button data-ts="${a.ts - 60}" data-b="${snap(a.ts - 60)}"><span class="h"><span>${hm(a.ts)}</span><span class="vb al">${ALK[a.kind]}</span>` +
+      `${a.late ? '<span>事後補記</span>' : TGS[a.tg] ? `<span>${TGS[a.tg]}</span>` : ''}</span><span class="t">${a.title}</span><span class="d">${a.detail}</span></button>`).join('') ||
+      '<div class="ws-empty">還沒有提醒。交易時段每根 5 分 K 收完後檢查一次。</div>');
+  }
+  let audio = null;
+  function beep() {
+    if (!audio || audio.state !== 'running') return false;
+    for (const [f, d] of [[880, 0], [1175, .18]]) {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + d;
+      o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .16);
+      o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .17);
+    }
+    return true;
+  }
+  const soundOn = () => load('ws.sound') === true;
+  function unlock() { // 瀏覽器規定要先有點按才能發聲
+    if (!soundOn()) return;
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume().then(paintSound); } catch (e) {}
+  }
+  function paintSound() {
+    const b = $('#wsSound'), on = soundOn(), ok = audio && audio.state === 'running';
+    b.textContent = !on ? '開啟提示音' : ok ? '提示音：開' : '提示音：點一下頁面即可啟用';
+    b.setAttribute('aria-pressed', on); b.classList.toggle('on', on);
+  }
+  let toastT = 0;
+  function toast(list) {
+    const el = $('#toast');
+    el.innerHTML = list.slice(0, 4).map(a => `<b>${a.title}</b><small>${hm(a.ts)}・${a.detail}</small>`).join('');
+    el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 12000);
+  }
+  let pbBusy = false;
+  async function loadPb() { // 分頁在背景也要跑，提示音才有用
+    if (pbBusy) return;
+    pbBusy = true;
+    try {
+      const j = await (await fetch('/api/playbook')).json();
+      if (j.error) throw new Error(j.error);
+      const old = W.pb ? W.pb.alerts.length + ':' + (W.pb.alerts[0] || {}).id : '';
+      W.pb = j;
+      // 已看過的最大編號存在瀏覽器：重新整理或開多個分頁都不會重複響
+      const top = j.alerts.reduce((m, a) => Math.max(m, a.id), 0), seen = load('ws.alSeen') || 0;
+      const fresh = j.alerts.filter(a => a.id > seen && !a.late && j.now - a.ts < 600);
+      if (top !== seen) save('ws.alSeen', top);
+      if (fresh.length) { toast(fresh); if (soundOn()) beep(); }
+      if (old !== j.alerts.length + ':' + (j.alerts[0] || {}).id && K.chart) setMarkers();
+      renderTrack();
+    } catch (e) { /* 下一輪再試 */ } finally { pbBusy = false; }
   }
 
   function renderFlow() {
@@ -853,8 +936,7 @@
     };
     $('#wsUser').onclick = e => { const b = e.target.closest('button'); if (!b) return; W.lines.splice(+b.dataset.i, 1); save('ws.lines', W.lines); drawLines(); renderUser(); };
     $('#wsEvFilter').onclick = e => {
-      const b = e.target.closest('button'); if (!b) return; W.evFilter = b.dataset.f;
-      $('#wsEvFilter').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderSide();
+      const b = e.target.closest('button'); if (b) evFilter(b.dataset.f);
     };
     const jump = e => { const b = e.target.closest('[data-ts]'); if (b && +b.dataset.ts) W.goto(+b.dataset.ts); };
     $('#wsEvents').onclick = jump; $('#wsVerdicts').onclick = jump; $('#vTable').onclick = jump; $('#wsQfrCard').onclick = jump;
@@ -862,6 +944,10 @@
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (W.tool) setTool(W.tool); menu.hidden = true; } });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadHist(); loadFlow(); loadQfr(); loadQ60(); } });
     chipTab(opt.chip); sideTab(opt.tab, false); keep();
+    $('#wsSound').onclick = () => { const on = !soundOn(); save('ws.sound', on); if (on) { unlock(); setTimeout(beep, 150); } paintSound(); };
+    document.addEventListener('pointerdown', () => { if (!audio || audio.state !== 'running') unlock(); });
+    $('#toast').onclick = () => { $('#toast').hidden = true; if (S.tab !== 'chart') document.querySelector('#tabs button[data-tab="chart"]').click(); W.side('events'); };
+    paintSound(); loadPb(); setInterval(loadPb, 10000);
     loadHist(); loadQ60();
     const every = (fn, ms) => setInterval(() => { if (!document.hidden) fn(); }, ms);
     every(() => { if (S.tab === 'chart' && !document.hidden) labels(); }, 700); // 縮放價格軸、副圖開合都不會發事件，定時重排標籤

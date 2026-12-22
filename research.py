@@ -2,6 +2,7 @@
 """劇本回測用的長期歷史庫（data/research.db）與回測報告。與線上系統的 hist.db 分開，互不影響。
 
     python3 research.py sync        # 回補 2022 年至今的分 K 與盤後未平倉（可中斷續跑）
+    python3 research.py seed        # 用 research.db 補齊 data/kbar 較早的分 K（只新增，不覆蓋），讓 60 分 QFR 收斂
     python3 research.py backtest    # 依 playbook.py 的規則跑回測，輸出 data/playbook_backtest.json
 """
 import calendar
@@ -100,10 +101,30 @@ def sync():
     return not fails
 
 
+def seed(days=None):
+    """線上系統的 60 分 QFR 需要約 400 天分 K；平常只累積使用以來的部分，用研究庫補前面。"""
+    db, today, n = connect(), srv.now_tpe().date(), 0
+    for i in range(12, (days or srv.QFR_TFS["60"] + 20) + 1):
+        d = today - DAY * i
+        f = os.path.join(srv.KBAR_DIR, f"{d}.json")
+        if os.path.exists(f):
+            continue
+        t0 = calendar.timegm(d.timetuple())
+        rows = [dict(contract_date=r[1], volume=r[6], bar=[r[0], *r[2:]]) for r in
+                db.execute("select ts,code,o,h,l,c,v from bar where ts>=? and ts<?", (t0, t0 + 86400))]
+        if rows:
+            srv._write_json(f, sorted(r["bar"] for _, r in srv.near_rows(rows, lambda r: r["bar"][0])))
+            n += 1
+    print("新增", n, "天")
+    return True
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "sync":
         sys.exit(0 if sync() else 1)
+    if cmd == "seed":
+        sys.exit(0 if seed() else 1)
     if cmd == "backtest":
         import playbook_backtest
         sys.exit(playbook_backtest.main())

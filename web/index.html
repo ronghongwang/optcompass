@@ -91,6 +91,7 @@
             <button data-o="ma" title="收盤價的 5、20、60 根移動平均線">均線 MA5/20/60</button>
             <button data-o="hist" title="每個交易日盤後的 Call 牆、Put 牆、最大痛點，畫成隨時間變動的階梯線">歷史牆位</button>
             <button data-o="verdict" title="牆位被測試的位置：守＝守住、假＝假突破、失＝失守">驗證標記</button>
+            <button data-o="alerts" title="盤中價位提醒：5 分 K 收完時到價、越過或收回">價位提醒</button>
             <button data-o="events" title="牆位移動、大量建倉、失守後反應、結算、外資調整與盤中訊號">事件標記</button>
           </div>
           <h4>副圖：盤中籌碼</h4>
@@ -209,8 +210,14 @@
             </div>
           </div>
           <div class="ws-pane" data-s="events" hidden>
+            <div id="wsTrack" class="ws-now"></div>
+            <div class="ws-alset">
+              <button id="wsSound" class="btn ghost" type="button" aria-pressed="false"></button>
+              <span id="wsTg"></span>
+            </div>
             <div class="klayers" id="wsEvFilter">
-              <button data-f="all" class="on">全部</button>
+              <button data-f="alert" class="on">價位提醒</button>
+              <button data-f="all">全部事件</button>
               <button data-f="live">盤中訊號</button>
               <button data-f="eod">盤後行為</button>
             </div>
@@ -226,7 +233,7 @@
         <button data-s="levels" class="on" title="方向、位置與關鍵價位"><i>◎</i>重點</button>
         <button data-s="chips" title="未平倉分佈、盤中成交、T 字報價"><i>≡</i>籌碼</button>
         <button data-s="inst" title="外資與自營商部位"><i>◆</i>大戶</button>
-        <button data-s="events" title="莊家行為與盤中訊號"><i>⚑</i>事件</button>
+        <button data-s="events" title="盤中價位提醒、莊家行為與盤中訊號"><i>⚑</i>提醒</button>
         <button data-s="verify" title="支撐壓力驗證紀錄"><i>✓</i>驗證</button>
         <span class="ws-gap"></span>
         <button id="wsSideBtn" title="顯示或收合側欄"><i>▤</i>面板</button>
@@ -321,7 +328,7 @@
         <li><b>規劃</b>：盤後看 60 分 K、歷史牆位與未平倉分佈，先找出關鍵價位。</li>
         <li><b>追蹤</b>：盤中看 5 分 K，紫色實線是 60 分 QFR 的關鍵高低點，副圖是盤中多空力道。</li>
         <li><b>檢討</b>：看過去牆位被碰到時是守住、假突破還是失守。</li>
-        <li>側欄依序是重點、籌碼、大戶、事件、驗證；試算與完整統計在「工具」。</li>
+        <li>側欄依序是重點、籌碼、大戶、提醒、驗證；試算與完整統計在「工具」。</li>
       </ol>
       <p>任何欄位旁邊的 <span class="hp demo">?</span> 都可以點開看白話解釋；工具頁最上方的「怎麼看這一頁」可以收合。</p>
       <h3>預測力成績單怎麼算</h3>
@@ -345,6 +352,13 @@
         <li>履約價走勢：權利金分 K 與主動買賣力道來自選擇權逐筆成交（近 5 日），當盤尚未入庫的時段以期交所 1 分 K 補上。交易所不公布內外盤，「主動買／主動賣」是以成交價較前一筆上漲或下跌推估的近似值。</li>
         <li>圖表：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts 繪製；台指期近月 1 分 K 來自歷史逐筆資料與期交所行情網（當盤），最新成交價為即時快照，每 3 秒更新。圖上的橫線與右側橫條是所選合約的未平倉籌碼位置。</li>
       </ul>
+      <h3>盤中價位提醒</h3>
+      <ul>
+        <li>每根 5 分 K 收完後，檢查 Call 牆、Put 牆、次一道牆、±1σ 與 60 分 QFR 關鍵高低點，分成「到價」（進到價位附近）、「收盤越過」、「收回」三種。±1σ 用盤後數值固定不動，和圖上隨現價移動的 ±1σ 不同。</li>
+        <li>同一個價位的同一種情況，一個交易日只提醒一次。價位在盤後籌碼公布後固定，整個交易日不變；只有 60 分關鍵高低點會隨 60 分 K 更新。</li>
+        <li>提醒只說價格到了哪裡，不建議做多或做空。</li>
+        <li>要收到 Telegram：在 <code>.env</code> 填入 <code>TELEGRAM_BOT_TOKEN</code> 與 <code>TELEGRAM_CHAT_ID</code> 後重新啟動。電腦關機或睡眠時不會提醒，超過 10 分鐘才補上的也不會補發。</li>
+      </ul>
       <h3>QFR 趨勢偵測</h3>
       <ul>
         <li>市場狀態：收盤在前段關鍵高低點之間是「區間震盪」，站上高點是「多方趨勢」，跌破低點是「空方趨勢」。</li>
@@ -363,6 +377,7 @@
     </div>
   </section>
 </main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <footer>資料來源：臺灣期貨交易所公開資料 · <span id="footAsof"></span> · 僅供研究，非投資建議</footer>
 <div class="install" id="install" role="region" aria-label="安裝 App" hidden>

@@ -436,7 +436,8 @@ function initChart() {
 function aggregate(bars, tf) {
   const out = []; let cur = null;
   for (const b of bars) {
-    const day = Math.floor(b[0] / 86400) * 86400, hm = (b[0] - day) / 60;
+    const day = Math.floor(b[0] / 86400) * 86400; let hm = (b[0] - day) / 60;
+    if (hm === 300 || hm === 825) hm--; // 05:00、13:45 的收盤集合競價屬於前一根
     const base = hm >= 525 && hm < 825 ? 525 : 0; // 日盤從 08:45 起算
     const t = day + (base + Math.floor((hm - base) / tf) * tf) * 60;
     if (cur && cur.time === t) { cur.high = Math.max(cur.high, b[2]); cur.low = Math.min(cur.low, b[3]); cur.close = b[4]; cur.v += b[5]; }

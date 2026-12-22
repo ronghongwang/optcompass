@@ -32,12 +32,11 @@ def load():
     for i in range(len(dates) - 1):
         d0, n = A.D(dates[i]), A.D(dates[i + 1])
         t0, t1 = A.wall(d0, 15, 0), A.wall(n, 13, 45)
-        by, vol = {}, {}
-        for ts, code, o, h, l, c, v in db.execute("select * from bar where ts>=? and ts<? order by ts", (t0, t1)):
+        by = {}
+        for ts, code, o, h, l, c, _ in db.execute("select * from bar where ts>=? and ts<=? order by ts", (t0, t1)):
             by.setdefault(code, []).append([ts, o, h, l, c])
-            vol[code] = vol.get(code, 0) + v
-        if vol:
-            sessions.append((i, n, t1, by[max(vol, key=vol.get)]))
+        if by:
+            sessions.append((i, n, t1, by[min(by)]))     # 與線上系統同一條換月規則：還有成交的最近月份
             all1 += sessions[-1][3]
     states, _ = qfr.run(srv._agg(all1, 60), qfr.load_params("60", symbol="TXF", market="TAIFEX"), "TXF", "60")
     ends = [s["timestamp"] + 3600 for s in states]
@@ -63,24 +62,19 @@ def load():
         if len(b5) < 50 or lv[6] <= lv[9]:      # 資料不足，或 Call 牆不高於 Put 牆（沒有區間可言）
             continue
         out.append({"date": d, "code": code, "bars": b5, "qs": [q_at(b[0] + P.BAR) for b in b5],
-                    "lv": {"F": F, "cw": lv[6], "pw": lv[9], "sd": lv[13], "tt": tt, "tb": tb,
-                           "cw2": P.next_wall(oi["C"], lv[6], F, 1), "pw2": P.next_wall(oi["P"], lv[9], F, -1)}})
+                    "lv": P.day_levels(F, lv[6], lv[9], lv[13], tt, tb, oi)})
     return out, states, all1
 
 
 def run_session(j, use_qfr=True, flow=None):
     s, trades = S[j], []
-    ps = P.setups(s["lv"], use_qfr)
+    day = P.Day(s["lv"], use_qfr)
     for b, q in zip(s["bars"], s["qs"]):
-        f = flow(b[0] + P.BAR) if flow else None
-        for p in ps:
-            p.on_bar(b, q, f)
-    for p in ps:
-        p.finish(s["bars"][-1][0] + P.BAR, s["bars"][-1][4])
-        r = p.result()
-        if r:
-            r.update(date=s["date"], code=s["code"], j=j)
-            trades.append(r)
+        day.on_bar(b, q, flow(b[0] + P.BAR) if flow else None)
+    day.finish(s["bars"][-1][0] + P.BAR, s["bars"][-1][4])
+    for r in day.trades():
+        r.update(date=s["date"], code=s["code"], j=j)
+        trades.append(r)
     return trades
 
 

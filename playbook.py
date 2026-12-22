@@ -162,3 +162,94 @@ def exit_path(bars, i, side, stop_dist, target_dist):
             break
         leave = side * (b[4] - stop) < 0
     return (side * (out - e) - cost(e)) / e * 100
+
+
+# ---------- 價位追蹤：只描述價格與價位的關係，不帶方向建議 ----------
+def day_levels(F, cw, pw, sd, tt, tb, oi):
+    """一個交易日固定不變的價位。oi：{"C": {履約價: 未平倉}, "P": {…}}。即時與回測共用。"""
+    return {"F": F, "cw": cw, "pw": pw, "sd": sd, "tt": tt, "tb": tb,
+            "cw2": next_wall(oi["C"], cw, F, 1), "pw2": next_wall(oi["P"], pw, F, -1)}
+
+
+class Watch:
+    """逐根收完的 5 分 K 判斷每個價位：到價 touch（進到容許距離內）、收盤越過 cross、越過後收回 back。每個價位每種各一次。"""
+
+    def __init__(self, lv):
+        self.lv, self.items, self.prev = lv, {}, None
+        for name, p in (("Call 牆", lv["cw"]), ("Put 牆", lv["pw"]), ("次一道 Call 牆", lv["cw2"]),
+                        ("次一道 Put 牆", lv["pw2"]), ("盤後 +1σ", lv["F"] + lv["sd"] if lv["sd"] else None),
+                        ("盤後 −1σ", lv["F"] - lv["sd"] if lv["sd"] else None)):
+            self._add(name, p)
+        self.fixed = set(self.items)
+
+    def _add(self, name, price):
+        if price is None:
+            return None
+        it = self.items.setdefault(price, {"price": price, "names": [], "side": 0, "base": 0, "status": "far", "done": []})
+        if name not in it["names"]:
+            it["names"].append(name)
+        return price
+
+    def on_bar(self, bar, q):
+        """回傳這根 K 發生的事：[{kind, price, name, up, ts, close}]。ts 是這根 K 的收盤時間。"""
+        ts, o, h, l, c = bar[:5]
+        active, out = set(self.fixed), []
+        if q:
+            active |= {self._add("60 分關鍵高點", q["rangeHigh"]), self._add("60 分關鍵低點", q["rangeLow"])}
+        for p, it in self.items.items():
+            it["active"] = p in active or "cross" in it["done"]    # QFR 換了新價位後，舊價位沒被越過就不再追蹤
+            if not it["side"] and self.prev is not None and self.prev != p:
+                it["side"] = it["base"] = 1 if self.prev > p else -1
+            if not it["active"] or not it["side"]:
+                continue
+            now, kind = (1 if c > p else -1 if c < p else it["side"]), None
+            if now != it["side"]:
+                it["side"] = now
+                kind = "back" if now == it["base"] else "cross"
+                it["status"] = kind
+            elif it["side"] == it["base"] and "cross" not in it["done"]:
+                dip = (l if now > 0 else h) - p             # 從所在的一側往價位最深走到哪
+                if now * dip <= self.lv["tt"]:
+                    kind = it["status"] = "touch"
+                elif it["status"] != "touch":
+                    it["status"] = "near" if abs(c - p) <= 2 * self.lv["tb"] else "far"
+            if kind and kind not in it["done"]:
+                it["done"].append(kind)
+                out.append({"kind": kind, "price": p, "name": "／".join(it["names"]), "up": now > 0,
+                            "ts": ts + BAR, "close": c, "ext": l if now > 0 else h})
+        self.prev = c
+        return out
+
+
+class Day:
+    """一個交易日的完整追蹤：八組劇本＋價位。從第一根 K 依序餵入，結果只由輸入決定，重啟後重算會得到相同結果。"""
+
+    def __init__(self, lv, use_qfr=True):
+        self.setups = setups(lv, use_qfr) if lv["cw"] > lv["pw"] else []   # Call 牆不高於 Put 牆就沒有區間可言
+        self.watch, self.log, self.alerts, self._near = Watch(lv), [], [], set()
+
+    def _note(self, p, stage, ts, price):
+        self.log.append({"kind": p.kind, "side": p.side, "stage": stage, "outcome": p.state, "ts": ts, "price": price,
+                         "level": p.level, "target": p.target, "confirm": p.confirm, "entry": p.entry})
+
+    def on_bar(self, bar, q, flow=None):
+        for p in self.setups:
+            new = p.on_bar(bar, q, flow)
+            if new == "TRIGGERED":
+                self._note(p, "trigger", p.trigger_ts, bar[4])
+            elif new == "NEAR" and id(p) not in self._near:
+                self._near.add(id(p))
+                self._note(p, "near", bar[0] + BAR, bar[4])
+            elif p.exit is not None and new:
+                self._note(p, "exit", p.exit_ts, p.exit)
+        self.alerts += self.watch.on_bar(bar, q)
+
+    def finish(self, ts, close):
+        for p in self.setups:
+            held = p.state == "TRIGGERED"
+            p.finish(ts, close)
+            if held:                                  # 最後一根才觸發的沒有進場，狀態回到 WAIT
+                self._note(p, "exit", ts, close)
+
+    def trades(self):
+        return [r for r in (p.result() for p in self.setups) if r]

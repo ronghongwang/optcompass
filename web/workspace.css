@@ -257,3 +257,13 @@ body.ws-on footer { display: none; }
 /* 面板展開後圖表變矮：先讓出繪圖工具的位置 */
 @media (max-width: 900px) { .ws-body:not(.noside) .ws-tools { display: none; } }
 .lg-tog i { font-style: normal; }
+
+/* 盤中價位提醒 */
+.vb.al { background: color-mix(in srgb, var(--blue) 16%, transparent); color: var(--blue); }
+.ws-alset { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 10px 0 12px; font-size: 12px; color: var(--muted); }
+.ws-alset .btn.on { border-color: var(--blue); color: var(--blue); }
+.toast { position: fixed; z-index: 70; top: max(104px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: grid; gap: 2px; width: max-content; max-width: min(420px, calc(100vw - 24px));
+  padding: 12px 16px; background: var(--panel); color: var(--text); border: 1px solid var(--blue); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.3); cursor: pointer; }
+.toast[hidden] { display: none; }
+.toast small { color: var(--muted); }
+.ws-alset .btn { width: auto; margin: 0; padding: 6px 12px; }
