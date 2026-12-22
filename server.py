@@ -950,6 +950,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(cached("insight", 60, analytics.scorecard))
             if u.path == "/api/playbook":
                 return self.send_json(tracker.status())
+            if u.path == "/api/review":
+                return self.send_json(cached("review", 20, tracker.report))
             if u.path == "/api/flow":
                 code = qs.get("contract", [""])[0]
                 if not code.isalnum():

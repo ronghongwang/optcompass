@@ -41,6 +41,7 @@
     <button data-tab="settle">結算試算</button>
     <button data-tab="rent">收租試算</button>
     <button data-tab="verify">完整驗證統計</button>
+    <button data-tab="review">每週檢討</button>
     <button data-tab="about">名詞與說明</button>
   </div>
 </nav>
@@ -256,6 +257,28 @@
     </div>
   </section>
 
+  <section id="review" class="tab" hidden>
+    <div class="cardhead">
+      <h2>每週檢討</h2>
+      <label class="sel"><span>週次</span><select id="rvWeek"></select></label>
+    </div>
+    <div class="kpis" id="rvKpis"></div>
+    <div class="card">
+      <h2>每日紀錄 <small id="rvSpan"></small></h2>
+      <div class="tablewrap"><table id="rvDays" class="ttable"></table></div>
+      <div id="rvDiff"></div>
+    </div>
+    <div class="card">
+      <h2>本週劇本 <small>點選可跳到圖表上的觸發位置</small></h2>
+      <div class="tablewrap"><table id="rvTrades" class="ttable"></table></div>
+    </div>
+    <div class="card">
+      <h2>前向與回測對照 <small id="rvBt"></small></h2>
+      <div class="tablewrap"><table id="rvRows" class="ttable"></table></div>
+      <p class="note" id="rvNote"></p>
+    </div>
+  </section>
+
   <section id="strike" class="tab" hidden>
     <div class="card">
       <div class="cardhead">
@@ -358,6 +381,12 @@
         <li>同一個價位的同一種情況，一個交易日只提醒一次。價位在盤後籌碼公布後固定，整個交易日不變；只有 60 分關鍵高低點會隨 60 分 K 更新。</li>
         <li>提醒只說價格到了哪裡，不建議做多或做空。</li>
         <li>要收到 Telegram：在 <code>.env</code> 填入 <code>TELEGRAM_BOT_TOKEN</code> 與 <code>TELEGRAM_CHAT_ID</code> 後重新啟動。電腦關機或睡眠時不會提醒，超過 10 分鐘才補上的也不會補發。</li>
+      </ul>
+      <h3>每週檢討</h3>
+      <ul>
+        <li>「完整」的交易日：有成交的每一根 5 分 K 都在收完後 10 分鐘內判斷過，而且缺少的 K 不超過 6 根。一般交易日從 16:00 起共 216 根，結算日 213 根。</li>
+        <li>程式沒開或電腦睡眠的時段，之後會補算結果，但那天不算完整；事後才補上的劇本也不列入前向成績。</li>
+        <li>「回測同筆數範圍」是從回測隨機抽同樣筆數，平均淨報酬 95% 會落在哪裡。前向結果落在範圍內，只代表看不出和回測有差別，不代表劇本有效。</li>
       </ul>
       <h3>QFR 趨勢偵測</h3>
       <ul>

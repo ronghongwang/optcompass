@@ -22,6 +22,7 @@ import analytics as A
 import notify
 import playbook as P
 import qfr
+import review
 
 GRACE = 8            # K 棒收完後等幾秒再判斷，讓最後一筆成交進來
 WAIT_MAX = 75        # 最後一分鐘的 K 還沒到時，最多再等多久
@@ -46,7 +47,7 @@ class Tracker:
     def __init__(self, db, lock, send=notify.send, enabled=notify.configured):
         self.db, self.lock = db, lock
         with lock:
-            db.executescript(SCHEMA + notify.SCHEMA)
+            db.executescript(SCHEMA + notify.SCHEMA + review.SCHEMA)
         self.note = notify.Notifier(self.q, self.x, send, enabled)
         self.day = self.info = self._qkey = None
         self._states, self._ends, self._old = [], [], (None, [])
@@ -68,15 +69,18 @@ class Tracker:
                                                      "order by date desc limit 5"):
             if A.wall(A.D(d), 16, 0) > now:
                 continue
-            row = self.q("select code,expiry,levels from playbook where date=?", (d,))
-            if row:
-                return d, row[0][0], row[0][1], json.loads(row[0][2])
-            rng = [r[0] for r in self.q("select h-l from fut where date<=? order by date desc limit 10", (d,))]
-            oi = {cp: dict(self.q("select k,oi from oi where date=? and code=? and cp=?", (d, code, cp))) for cp in "CP"}
-            lv = P.day_levels(F, cw, pw, sd, *A.tolerances(F, sum(rng) / len(rng)), oi)
-            self.x("insert or ignore into playbook values (?,?,?,?,?,?)", (d, code, expiry, json.dumps(lv), P.RULES_VERSION, now))
-            return d, code, expiry, lv
+            return self.fixed(now, d, code, expiry, F, cw, pw, sd)
         return None
+
+    def fixed(self, now, d, code, expiry, F, cw, pw, sd):
+        row = self.q("select code,expiry,levels from playbook where date=?", (d,))
+        if row:
+            return d, row[0][0], row[0][1], json.loads(row[0][2])
+        rng = [r[0] for r in self.q("select h-l from fut where date<=? order by date desc limit 10", (d,))]
+        oi = {cp: dict(self.q("select k,oi from oi where date=? and code=? and cp=?", (d, code, cp))) for cp in "CP"}
+        lv = P.day_levels(F, cw, pw, sd, *A.tolerances(F, sum(rng) / len(rng)), oi)
+        self.x("insert or ignore into playbook values (?,?,?,?,?,?)", (d, code, expiry, json.dumps(lv), P.RULES_VERSION, now))
+        return d, code, expiry, lv
 
     @staticmethod
     def next_day(d, bars, now):
@@ -120,6 +124,24 @@ class Tracker:
         if not got:
             self.info = {"phase": "尚無盤後籌碼"}
             return None
+        self.run(got, bars, now)
+        return self.info["last_bar"]
+
+    def close_missed(self, bars, now, limit=3):
+        """程式沒開時收盤的交易日，事後補算並稽核；這些 K 沒有即時判斷過，會算成不完整。回傳補了幾天。"""
+        first = self.q("select min(date) from playbook")[0][0]
+        if not first or not (self.info or {}).get("date"):
+            return 0
+        rows = self.q("select date,code,expiry,F,cw,pw,sd from levels where front=1 and date>=? and date<? and date not in "
+                      "(select date from playbook_day) order by date", (first, self.info["date"]))
+        done, t = 0, Tracker(self.db, self.lock, self.note.send, self.note.enabled) if rows else None
+        for r in rows:
+            if done < limit and A.wall(A.D(r[0]) + A.DAY) < now and t.run(self.fixed(now, *r), bars, now, live=False):
+                done += 1
+        return done
+
+    def run(self, got, bars, now, live=True):
+        """判斷一個交易日。回傳這個交易日是否已收盤並完成稽核。"""
         d, code, expiry, lv = got
         n = self.next_day(d, bars, now)
         t0, end = A.wall(A.D(d), 16, 0), A.wall(n, 13, 30) if expiry == str(n) else A.wall(n, 13, 45)
@@ -135,11 +157,41 @@ class Tracker:
         if over and b5:
             day.finish(b5[-1][0] + P.BAR, b5[-1][4])
         self.save(d, day, now)
+        if live:
+            for b in b5:
+                self.x("insert or ignore into playbook_bar values (?,?,?)", (d, b[0] + P.BAR, now))
+        if over and b5:
+            self.audit(d, n, code, expiry, day, b5, bars, now)
         self.day = day
-        self.info = {"phase": "本交易日已結束，等待新的盤後籌碼" if over else "追蹤中", "date": d, "ndate": str(n), "code": code,
+        self.info = {"phase": "本交易日已結束，等待新的盤後籌碼" if over else "追蹤中", "date": d, "ndate": str(n), "code": code, "expiry": expiry,
                      "end": end, "last_bar": b5[-1][0] + P.BAR if b5 else None, "close": b5[-1][4] if b5 else None,
                      "over": over}
-        return self.info["last_bar"]
+        return bool(over and b5)
+
+    def audit(self, d, n, code, expiry, day, b5, bars, now):
+        seen = dict(self.q("select ts,seen from playbook_bar where date=?", (d,)))
+        ontime = sum(b[0] + P.BAR in seen and seen[b[0] + P.BAR] - b[0] - P.BAR <= notify.LATE for b in b5)
+        diff = review.compare(self.q("select kind,side,stage,outcome,ts,price from playbook_log where date=?", (d,)),
+                              self.q("select kind,price,ts from notify_log where date=?", (d,)), day)
+        trig = {(k, s): t for k, s, t in self.q("select kind,side,ts from playbook_log where date=? and stage='trigger' and late=0", (d,))}
+        trades = day.trades()
+        past = self.sessions(d, bars, now) if trades else []
+        for t in trades:
+            t["live"] = trig.get((t["kind"], t["side"])) == t["trigger_ts"]
+            t["ctl"] = review.control(t, past)
+        self.x("insert or replace into playbook_day values (?,?,?,?,?,?,?,?,?,?)",
+               (d, str(n), code, review.expected(expiry == str(n)), len(b5), ontime, json.dumps(diff, ensure_ascii=False),
+                json.dumps(trades), P.RULES_VERSION, now))
+
+    def sessions(self, d, bars, now):
+        """d 之前 review.WINDOW 個交易日的 5 分 K，給前向對照組用。"""
+        out = []
+        for p, e in self.q("select date,expiry from levels where front=1 and date<? order by date desc limit ?", (d, review.WINDOW)):
+            n = self.next_day(p, bars, now)
+            i, j = (bisect.bisect_left(bars, [t]) for t in (A.wall(A.D(p), 16, 0), A.wall(n, 13, 30 if e == str(n) else 45)))
+            if j > i:
+                out.append(srv._agg(bars[i:j], 5))
+        return out
 
     def save(self, d, day, now):
         for e in day.log:
@@ -177,9 +229,12 @@ def loop():
             if due and A.state["ready"]:
                 tried = now
                 srv._live_cache.pop("kline", None)           # 快取可能是 K 棒收完前抓的
-                last = live.step(srv.minute_bars(srv.QFR_TFS["60"]), srv.wall_now())
+                bars = srv.minute_bars(srv.QFR_TFS["60"])
+                last = live.step(bars, srv.wall_now())
                 if (last or 0) >= target or now > target + WAIT_MAX + 30:
                     done = target
+                live.note.flush(srv.wall_now())
+                live.close_missed(bars, srv.wall_now())
             live.note.flush(srv.wall_now())
             _err = None
         except Exception as e:
@@ -191,6 +246,12 @@ def status():
     if not live:
         return {"phase": "尚未啟動", "alerts": [], "telegram": notify.configured()}
     return dict(live.snapshot(), err=_err, now=srv.wall_now())
+
+
+def report():
+    q = live.q if live else lambda *a: []
+    return dict(review.build(q, live and live.info, review.backtest(os.path.join(srv.DATA, "playbook_backtest.json"))),
+                now=srv.wall_now())
 
 
 def start(server_module):
@@ -222,26 +283,29 @@ def replay_day(src, all_bars, d, ts, restart=37):
         if k % restart == 0:
             tr = mk()
         now = e + GRACE + 2
-        tr.step(all_bars[first:bisect.bisect_left(ts, now)], now)
+        if (tr.step(all_bars[first:bisect.bisect_left(ts, now)], now) or 0) < e:     # 最後一分鐘沒成交：和線上一樣等到逾時再判斷
+            now = e + WAIT_MAX + 5
+            tr.step(all_bars[first:bisect.bisect_left(ts, now)], now)
         tr.note.flush(now)
         if tr.info.get("over"):
             break
     return tr.q("select kind,side,stage,outcome,ts,price,level,target,late from playbook_log"), \
-        tr.q("select key,ts,kind,price,title,tg,late from notify_log order by ts,id"), sent
+        tr.q("select key,ts,kind,price,title,tg,late from notify_log order by ts,id"), sent, \
+        tr.q("select bars=ontime and expect-bars<=? and diff='[]' from playbook_day where date=?", (review.GAP_MAX, d))
 
 
 def replay_check(d):
     bars, ts, want = _job
     src = sqlite3.connect(f"file:{os.path.join(srv.DATA, 'hist.db')}?mode=ro", uri=True)
-    log, notes, sent = replay_day(src, bars, d, ts)
+    log, notes, sent, audit = replay_day(src, bars, d, ts)
     trig = {(k, s): t for k, s, stage, _, t, *_ in log if stage == "trigger"}
     got = {(k, s, trig[(k, s)], o, t, round(p, 2)) for k, s, stage, o, t, p, *_ in log if stage == "exit" and o != "WAIT"}
     w = want.get(d, set())
     once = all(sum(m.count(f"• {n[4]}\n") for m in sent) == sum(x[4] == n[4] for x in notes) for n in notes)
-    ok = got == w and once and all(n[5] == "sent" for n in notes) and not any(r[-1] for r in log if r[2] == "trigger")
+    ok = got == w and once and audit == [(1,)] and all(n[5] == "sent" for n in notes) and not any(r[-1] for r in log if r[2] == "trigger")
     text = f"{d}  劇本 {len(got)} 筆／回測 {len(w)} 筆  提醒 {len(notes)} 則、合併成 {len(sent)} 則訊息  {'一致' if ok else '不一致'}"
     if not ok:
-        text += f"\n   只在重播：{sorted(got - w)}\n   只在回測：{sorted(w - got)}\n   各送一次：{once}"
+        text += f"\n   只在重播：{sorted(got - w)}\n   只在回測：{sorted(w - got)}\n   各送一次：{once}　稽核完整：{audit == [(1,)]}"
     return d, ok, len(got), len(notes), text, "\n".join(sent)
 
 

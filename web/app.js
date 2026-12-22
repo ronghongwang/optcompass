@@ -709,7 +709,7 @@ function renderStrike(m) {
 function render() {
   if (!S.eod) return;
   const m = model();
-  ({ chart: renderChart, strike: renderStrike, settle: renderSettle, rent: renderRent, verify: () => { if (window.Guide) Guide.score(); if (window.WS) WS.renderVerify(); }, about: () => {} })[S.tab](m);
+  ({ chart: renderChart, strike: renderStrike, settle: renderSettle, rent: renderRent, verify: () => { if (window.Guide) Guide.score(); if (window.WS) WS.renderVerify(); }, review: () => { if (window.WS) WS.renderReview(); }, about: () => {} })[S.tab](m);
   $('#footAsof').textContent = `未平倉資料日 ${S.eod.asof}`;
 }
 

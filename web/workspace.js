@@ -577,6 +577,7 @@
     if (first) first.scrollIntoView({ block: 'nearest' });
   }
 
+  const KN = { breakout: '順勢突破', pullback: '順勢拉回', edge: '區間邊緣', fakeout: '假突破' };
   const pct = v => v == null ? '—' : fmt(v * 100, 0) + '%';
   const statLine = s => !s || !s.tested ? '樣本不足' : `測試 ${s.tested} 次・守住 ${pct(s.held / s.tested)}・假突破 ${pct(s.fake / s.tested)}・失守 ${pct(s.broken / s.tested)}`;
   const waiting = () => {
@@ -811,6 +812,61 @@
         `<td><span class="vb ${v.result}">${v.final ? RES[v.result][1] : LIVE[v.result]}</span></td><td>${fmt(Math.max(0, v.pen))}</td><td>${fmt(v.bounce)}</td><td>${fmt(v.close)}</td></tr>`).join('') + '</tbody>');
   };
 
+  /* ---------- 每週檢討 ---------- */
+  const monday = d => { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - (t.getUTCDay() + 6) % 7); return t.toISOString().slice(0, 10); };
+  const OUT = { TARGET: '達標', STOPPED: '失效', TIMEOUT: '收盤出場' };
+  const RVV = { none: '尚無紀錄', few: '累積中', nobt: '無可比回測', same: '和回測沒有明顯差別', below: '低於回測範圍', above: '高於回測範圍' };
+  const pc3 = v => v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(3) + '%';
+  let rvBusy = false, rvAt = 0;
+  async function loadReview() {
+    if (rvBusy || document.hidden || S.tab !== 'review' || Date.now() - rvAt < 20000) return;
+    rvBusy = true; rvAt = Date.now();
+    try {
+      const j = await (await fetch('/api/review')).json();
+      if (j.error) throw new Error(j.error);
+      W.rv = j; W.rvErr = false;
+    } catch (e) { W.rvErr = true; } finally { rvBusy = false; }
+    if (S.tab === 'review') W.renderReview();
+  }
+  W.renderReview = () => {
+    loadReview();
+    const R = W.rv;
+    if (!R) return set('#rvKpis', `<p class="note">${W.rvErr ? '檢討資料載入失敗，稍後會自動重試。' : '載入檢討資料中…'}</p>`);
+    const weeks = [...new Set(R.days.map(d => monday(d.ndate)))].sort().reverse();
+    if (!weeks.includes(W.rvWeek)) W.rvWeek = weeks[0];
+    const end = w => { const t = new Date(w + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + 4); return t.toISOString().slice(0, 10); };
+    set('#rvWeek', weeks.map(w => `<option value="${w}"${w === W.rvWeek ? ' selected' : ''}>${w.slice(0, 4)}/${md(w)} ～ ${md(end(w))}</option>`).join(''));
+    const D = R.days.filter(d => monday(d.ndate) === W.rvWeek), closed = D.filter(d => !d.open), T = D.flatMap(d => d.trades), L = T.filter(t => t.live);
+    const add = (a, f) => a.reduce((s, x) => s + f(x), 0), an = add(D, d => d.alerts.n), ao = add(D, d => d.alerts.ontime);
+    const bars = add(D, d => d.bars), ok = add(D, d => d.ontime), pts = add(L, t => t.points), sent = add(D, d => d.alerts.sent), fail = add(D, d => d.alerts.failed);
+    const kp = (l, v, s) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+    set('#rvKpis', kp('連續完整天數', `${R.streak} / ${R.target}`, `最長 ${R.best} 天・不分週次`) +
+      kp('本週完整交易日', `${closed.filter(d => d.complete).length} / ${closed.length}`, D.length > closed.length ? '另有 1 天進行中' : '已收盤的交易日') +
+      kp('即時判斷率', bars ? fmt(ok / bars * 100, 1) + '%' : '—', `${fmt(bars)} 根 5 分 K 中 ${fmt(ok)} 根`) +
+      kp('價位提醒', `${an} 則`, `即時 ${ao} 則・Telegram 送達 ${sent}${fail ? `、未確認 ${fail}` : ''}`) +
+      kp('即時劇本', `${L.length} 筆`, L.length ? `扣成本後合計 ${sgn(Math.round(pts))} 點` : '本週沒有即時觸發並出場的劇本'));
+    set('#rvSpan', '交易日從前一天 16:00 夜盤算到當天日盤收盤');
+    set('#rvDays', '<thead><tr><th>交易日</th><th>合約</th><th>狀態</th><th>即時／已判斷</th><th>應有</th><th>價位提醒</th><th>提醒延遲</th><th>劇本</th><th>與重算比對</th></tr></thead><tbody>' +
+      D.slice().reverse().map(d => {
+        const gap = d.expect - d.bars, why = d.ontime < d.bars ? `${d.bars - d.ontime} 根未即時` : `缺 ${gap} 根`;
+        return `<tr><td>${md(d.ndate)}</td><td>${d.code}</td><td><span class="vb ${d.open ? 'al' : d.complete ? 'held' : 'broken'}">${d.open ? '進行中' : d.complete ? '完整' : why}</span></td>` +
+          `<td>${d.ontime} / ${d.bars}</td><td>${d.expect}</td><td>${d.alerts.n}</td><td>${d.alerts.lag == null ? '—' : d.alerts.lag + ' 秒'}</td><td>${d.open ? '收盤後結算' : d.trades.length}</td>` +
+          `<td>${d.open ? '—' : d.diff.length ? `${d.diff.length} 處不同` : '一致'}</td></tr>`;
+      }).join('') + '</tbody>');
+    const df = D.filter(d => d.diff.length);
+    set('#rvDiff', df.length ? `<ul class="rv-diff">${df.map(d => `<li><b>${md(d.ndate)}</b> ${d.diff.join('；')}</li>`).join('')}</ul>` : '');
+    set('#rvTrades', T.length ? '<thead><tr><th>觸發時間</th><th>劇本</th><th>紀錄</th><th>進場</th><th>出場</th><th>結果</th><th>淨點數</th><th>淨報酬</th><th>對照組</th></tr></thead><tbody>' +
+      T.slice().sort((a, b) => b.trigger_ts - a.trigger_ts).map(t => `<tr data-ts="${t.trigger_ts - 60}"><td>${hm(t.trigger_ts)}</td><td>${KN[t.kind]}${t.side > 0 ? '做多' : '做空'}</td>` +
+        `<td>${t.live ? '即時' : '事後補算'}</td><td>${fmt(t.entry)}</td><td>${fmt(t.exit)}</td><td>${OUT[t.outcome] || t.outcome}</td><td>${sgn(Math.round(t.points))}</td><td>${pc3(t.pct)}</td><td>${pc3(t.ctl)}</td></tr>`).join('') + '</tbody>'
+      : '<tbody><tr><td>本週沒有已出場的劇本。</td></tr></tbody>');
+    const B = R.backtest, p0 = v => v == null ? '—' : fmt(v * 100, 1) + '%';
+    set('#rvBt', B ? `累計全部前向紀錄・回測 ${B.from} ～ ${B.to}` : '這台電腦沒有回測結果檔');
+    set('#rvRows', '<thead><tr><th>劇本</th><th>前向筆數</th><th>前向勝率</th><th>前向淨報酬</th><th>前向對照組</th><th>回測筆數</th><th>回測勝率</th><th>回測淨報酬</th><th>回測對照組</th><th>回測同筆數範圍</th><th>判讀</th></tr></thead><tbody>' +
+      R.rows.map((r, i) => `<tr${i === R.rows.length - 1 ? ' class="rv-sum"' : ''}><td>${r.name}</td><td>${r.n}</td><td>${p0(r.win)}</td><td>${pc3(r.pct)}</td><td>${pc3(r.ctl)}</td>` +
+        `<td>${r.bt_n}</td><td>${p0(r.bt_win)}</td><td>${pc3(r.bt_pct)}</td><td>${pc3(r.bt_ctl)}</td><td>${r.range ? `${pc3(r.range[0])} ～ ${pc3(r.range[1])}` : '—'}</td><td>${RVV[r.verdict]}</td></tr>`).join('') + '</tbody>');
+    set('#rvNote', `每組滿 ${R.min_n} 筆才下判讀。八組劇本在回測中都沒有通過驗證，這張表用來檢查前向表現有沒有偏離回測，不是買賣建議。報酬已扣手續費、期交稅與滑價；前向對照組用前 30 個交易日同一時刻進場，回測對照組用前後各 30 個交易日。`);
+  };
+
   /* ---------- 資料載入 ---------- */
   let histBusy = false, flowBusy = false, histN = 0, qBusy = false;
   async function loadQfr() {
@@ -939,7 +995,8 @@
       const b = e.target.closest('button'); if (b) evFilter(b.dataset.f);
     };
     const jump = e => { const b = e.target.closest('[data-ts]'); if (b && +b.dataset.ts) W.goto(+b.dataset.ts); };
-    $('#wsEvents').onclick = jump; $('#wsVerdicts').onclick = jump; $('#vTable').onclick = jump; $('#wsQfrCard').onclick = jump;
+    $('#wsEvents').onclick = jump; $('#wsVerdicts').onclick = jump; $('#vTable').onclick = jump; $('#rvTrades').onclick = jump;
+    $('#rvWeek').onchange = e => { W.rvWeek = e.target.value; W.renderReview(); }; $('#wsQfrCard').onclick = jump;
     $('#wsVerSum').onclick = e => { if (e.target.id === 'wsToStats') document.querySelector('#tabs button[data-tab="verify"]').click(); };
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (W.tool) setTool(W.tool); menu.hidden = true; } });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadHist(); loadFlow(); loadQfr(); loadQ60(); } });
@@ -950,6 +1007,7 @@
     paintSound(); loadPb(); setInterval(loadPb, 10000);
     loadHist(); loadQ60();
     const every = (fn, ms) => setInterval(() => { if (!document.hidden) fn(); }, ms);
+    every(() => { if (S.tab === 'review') loadReview(); }, 30000);
     every(() => { if (S.tab === 'chart' && !document.hidden) labels(); }, 700); // 縮放價格軸、副圖開合都不會發事件，定時重排標籤
     every(loadHist, 60000); every(loadFlow, 30000); every(loadQfr, 20000); every(loadQ60, 60000);
   });
