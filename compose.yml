@@ -1,0 +1,14 @@
+# 用法：docker compose up -d --build（資料存在主機的 ./data，重建容器不會消失）
+services:
+  optcompass:
+    build: .
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+    ports:
+      - "127.0.0.1:8765:8080"    # 只有這台主機能開；系統沒有登入機制，不要改成對外開放
+    volumes:
+      - ./data:/app/data
+    init: true
+    restart: unless-stopped

@@ -80,12 +80,14 @@ def http(url, body=None, headers=None, timeout=60):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read()
     except Exception:
-        cmd = ["curl", "-s", "--fail", "-m", str(timeout), url]
-        for k, v in headers.items():
-            cmd += ["-H", f"{k}: {v}"]
+        # 標頭含金鑰：從標準輸入傳給 curl，不放進指令列；失敗訊息也不能帶出指令內容，因為會回傳給網頁
+        cmd = ["curl", "-s", "--fail", "-m", str(timeout), "-H", "@-", url]
         if data is not None:
             cmd += ["--data-binary", data.decode()]
-        return subprocess.run(cmd, capture_output=True, check=True).stdout
+        r = subprocess.run(cmd, input="".join(f"{k}: {v}\n" for k, v in headers.items()).encode(), capture_output=True)
+        if r.returncode:
+            raise RuntimeError(f"連線失敗：{urllib.parse.urlsplit(url).hostname}（curl {r.returncode}）") from None
+        return r.stdout
 
 
 def finmind_get(url, q, timeout=120):
