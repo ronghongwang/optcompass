@@ -18,7 +18,7 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
-    { "name": "走勢圖", "url": "./#chart", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "圖表", "url": "./", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "大戶動向", "url": "./#inst", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "預測力驗證", "url": "./#verify", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]

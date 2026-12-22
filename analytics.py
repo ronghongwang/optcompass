@@ -441,14 +441,59 @@ def gen_events():
         _db.commit()
 
 
+# ---------- 盤中籌碼：主動方向推估（即時快照與逐筆回補共用） ----------
+FLOW_ALGO = "tick2"   # 算法版本：改算法時換名稱，近 TICK_DAYS 天會自動重新回補
+
+
+def session_key(ts):
+    """同一盤（夜盤或日盤）的識別；換盤時價格基準重來。"""
+    hm = ts % 86400 // 60
+    return tdate_of(ts), 525 <= hm < 870
+
+
+def minute_sign(st, key, px):
+    """該分鐘最後成交價相對前一個有成交的分鐘：漲＝主動買 +1、跌＝主動賣 -1、平盤沿用、首筆 0。
+
+    即時快照一分鐘只看得到一次最後成交價，逐筆回補也用同樣的資訊計算，事後數字才能和盤中看到的相比。"""
+    last = st.get(key)
+    sdir = 0 if last is None else (last[1] if px == last[0] else (1 if px > last[0] else -1))
+    st[key] = (px, sdir)
+    return sdir
+
+
+def flow_minutes(rows):
+    """逐筆成交（ts 分鐘, code, k, cp, 價, 雙邊量；依時間排序）→ [ts, code, k, cp, 口數, 權利金, 主動方向]。"""
+    out, cur, st = [], {}, {}
+
+    def flush(key):
+        a = cur[key]
+        a[6] = minute_sign(st, (session_key(a[0]),) + key, a[7])
+        out.append(a[:7])
+
+    for ts, code, k, cp, px, v in rows:
+        key = (code, k, cp)
+        a = cur.get(key)
+        if a and a[0] != ts:
+            flush(key)
+            a = None
+        if a is None:
+            a = cur[key] = [ts, code, k, cp, 0, 0.0, 0, px]
+        a[4] += v / 2                # 逐筆檔的量是買＋賣雙邊合計
+        a[5] += px * v / 2
+        a[7] = px
+    for key in cur:
+        flush(key)
+    return out
+
+
 # ---------- 盤中籌碼：逐筆成交回補 ----------
 def sync_ticks():
     if not os.environ.get("FINMIND_TOKEN"):
         return
     today = srv.now_tpe().date()
     days = [today - dt.timedelta(days=i) for i in range(TICK_DAYS, -1, -1)]  # 含今天：先補已收盤的夜盤時段
-    done = {r[0] for r in q("select k from meta where k like 'tick:%'")}
-    days = [d for d in days if d.weekday() != 6 and f"tick:{d}" not in done]
+    done = {r[0] for r in q("select k from meta where k like ?", (FLOW_ALGO + ":%",))}
+    days = [d for d in days if d.weekday() != 6 and f"{FLOW_ALGO}:{d}" not in done]
     for n, d in enumerate(days):
         state.update(phase=f"回補盤中逐筆成交 {d}", done=n, total=len(days))
         try:
@@ -457,25 +502,19 @@ def sync_ticks():
         except Exception:
             return  # 等級不足或暫時失敗：改由即時快照累積
         base = wall(d)
-        mins, ks, lastpx = {}, {}, {}
+        mins, ks = {}, {}
         rows.sort(key=lambda r: r["date"])
-        for r in rows:
-            s = r["date"]
-            ts = base + int(s[11:13]) * 3600 + int(s[14:16]) * 60
-            code, k, cp, px, v = r["contract_date"], r["ExercisePrice"], r["PutCall"], r["price"], r["volume"]
-            key = (code, k, cp)
-            # 逐筆檔的量是買＋賣雙邊合計（寫入時折半）；主動方向以成交價相對前一筆的漲跌推估（tick rule）
-            lp = lastpx.get(key)
-            sdir = lp[1] if lp and px == lp[0] else (0 if lp is None else (1 if px > lp[0] else -1))
-            lastpx[key] = (px, sdir)
+        for ts, code, k, cp, v, prem, sdir in flow_minutes(
+                (base + int(r["date"][11:13]) * 3600 + int(r["date"][14:16]) * 60, r["contract_date"],
+                 r["ExercisePrice"], r["PutCall"], r["price"], r["volume"]) for r in rows):
             m = mins.setdefault((ts, code), [0, 0, 0.0, 0.0, 0, 0])
             o = 0 if cp == "C" else 1
             m[o] += v
-            m[2 + o] += px * v
+            m[2 + o] += prem
             m[4 + o] += sdir * v
             a = ks.setdefault((tdate_of(ts), code, k, cp), [0, 0.0, 0])
             a[0] += v
-            a[1] += px * v
+            a[1] += prem
             a[2] += sdir * v
         if not rows:
             continue
@@ -489,11 +528,11 @@ def sync_ticks():
             elif last >= base + 13 * 3600 + 1800:
                 _db.execute("delete from flowk where cday=? and tdate=?", (f"{d}s", str(d)))
             _db.executemany("insert or replace into flow values (?,?,?,?,?,?,?,?,'tick')",
-                            [(ts, code, *(v / 2 for v in m)) for (ts, code), m in mins.items()])
+                            [(ts, code, *m) for (ts, code), m in mins.items()])
             _db.executemany("insert or replace into flowk values (?,?,?,?,?,?,?,?)",
-                            [(td, str(d), code, k, cp, *(v / 2 for v in a)) for (td, code, k, cp), a in ks.items()])
+                            [(td, str(d), code, k, cp, *a) for (td, code, k, cp), a in ks.items()])
             if d < today:
-                _db.execute("insert or replace into meta values (?, '1')", (f"tick:{d}",))
+                _db.execute("insert or replace into meta values (?, '1')", (f"{FLOW_ALGO}:{d}",))
             _db.commit()
 
 
@@ -545,7 +584,8 @@ def collect_once():
         cur = {(qt[0], qt[1]): qt for qt in data["quotes"]}
         p = _prev.get((code, mt))
         if not p or p["td"] != td:
-            _prev[(code, mt)] = {"td": td, "vol": {key: v[5] for key, v in cur.items()}, "t0": minute}
+            _prev[(code, mt)] = {"td": td, "vol": {key: v[5] for key, v in cur.items()}, "t0": minute,
+                                 "px": {key: (v[2], 0) for key, v in cur.items() if v[2]}}
             for key in [k for k in _recent if k[0] == code]:
                 del _recent[key]
                 _total.pop(key, None)
@@ -556,9 +596,8 @@ def collect_once():
             p["vol"][(k, cp)] = v[5]
             if dv <= 0:
                 continue
-            last, bid, ask = v[2], v[3], v[4]
-            mid = (bid + ask) / 2 if bid and ask else 0
-            sdir = 0 if not (mid and last) else (1 if last > mid else -1 if last < mid else 0)
+            last = v[2]
+            sdir = minute_sign(p["px"], (k, cp), last) if last else 0
             o = 0 if cp == "C" else 1
             agg[o] += dv
             agg[2 + o] += last * dv

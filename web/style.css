@@ -81,17 +81,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; }
 .up { color: var(--up); } .down { color: var(--down); } .acc { color: var(--accent); }
 .cc { color: var(--call); } .cp { color: var(--put); }
 
-/* 結構尺 */
-.ruler { position: relative; height: 96px; margin: 6px 8px 0; }
-.ruler .track { position: absolute; left: 0; right: 0; top: 46px; height: 6px; border-radius: 3px; background: var(--panel2); }
-.ruler .band { position: absolute; top: 40px; height: 18px; border-radius: 4px; background: color-mix(in srgb, var(--blue) 22%, transparent); border: 1px dashed var(--blue); }
-.ruler .zone { position: absolute; top: 46px; height: 6px; background: linear-gradient(90deg, var(--put), var(--accent), var(--call)); border-radius: 3px; opacity: .8; }
-.ruler .mk { position: absolute; transform: translateX(-50%); text-align: center; font-size: 11px; white-space: nowrap; }
-.ruler .mk b { display: block; font-size: 13px; }
-.ruler .mk::after { content: ""; position: absolute; left: 50%; width: 2px; background: currentColor; }
-.ruler .mk.t { top: 0; } .ruler .mk.t::after { top: 34px; height: 18px; }
-.ruler .mk.b { top: 62px; } .ruler .mk.b::after { top: -16px; height: 14px; }
-.ruler .mk.price { color: var(--text); } .ruler .mk.price b { font-size: 15px; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-top: 8px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 
@@ -106,13 +95,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; }
 .tag.bear { background: var(--call-soft); color: var(--down); }
 .tag.neu { background: var(--panel2); color: var(--muted); }
 
-.clist button { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; width: 100%; text-align: left; background: none;
-  border: 0; border-bottom: 1px solid var(--line); padding: 9px 4px; cursor: pointer; }
-.clist button:last-child { border: 0; }
-.clist button.on b { color: var(--brand); }
-.clist .bar { grid-column: 1 / -1; height: 4px; background: var(--panel2); border-radius: 2px; overflow: hidden; display: flex; }
-.clist .bar i { display: block; height: 100%; }
-.clist small { color: var(--muted); }
 
 .seg { display: inline-flex; background: var(--panel2); border-radius: 8px; padding: 3px; }
 .seg button { border: 0; background: none; padding: 5px 12px; border-radius: 6px; cursor: pointer; color: var(--muted); min-height: 30px; }

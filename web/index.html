@@ -33,17 +33,14 @@
   </div>
 </header>
 
-<nav class="tabs" id="tabs" aria-label="主要分頁">
-  <button data-tab="overview" class="on"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5l2.2 5.5-2.2 5.5-2.2-5.5z"/></svg>今日重點</button>
-  <button data-tab="chart"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 8h0M12 3v18M17 6v14"/><rect x="5" y="8" width="4" height="7" rx="1"/><rect x="10" y="6" width="4" height="9" rx="1"/><rect x="15" y="10" width="4" height="6" rx="1"/></svg>走勢圖</button>
-  <button data-tab="inst"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/></svg>大戶動向</button>
-  <button data-tab="verify"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>預測力驗證</button>
-  <button type="button" id="tabMore" class="tab-more" aria-haspopup="true" aria-expanded="false" aria-controls="tabsMore"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>更多</button>
+<nav class="tabs" id="tabs" aria-label="圖表與工具">
+  <button data-tab="chart" class="tab-home on">← 圖表</button>
+  <button type="button" id="tabMore" class="tab-more" aria-haspopup="true" aria-expanded="false" aria-controls="tabsMore">工具 ▾</button>
   <div class="tabs-more" id="tabsMore">
-    <button data-tab="chips">籌碼分佈</button>
     <button data-tab="strike">履約價走勢</button>
     <button data-tab="settle">結算試算</button>
     <button data-tab="rent">收租試算</button>
+    <button data-tab="verify">完整驗證統計</button>
     <button data-tab="about">名詞與說明</button>
   </div>
 </nav>
@@ -62,11 +59,17 @@
         <button data-tf="60">60分</button>
         <button data-tf="D">日</button>
       </div>
+      <div class="seg" id="wsPreset" aria-label="圖層組合">
+        <button data-p="plan" title="60 分 K、歷史牆位、未平倉分佈、預期波動">規劃</button>
+        <button data-p="track" title="5 分 K、60 分方向、牆位、盤中力道">追蹤</button>
+        <button data-p="review" title="15 分 K、驗證與事件標記">檢討</button>
+      </div>
       <div class="ws-pop">
-        <button class="ws-btn" id="wsIndBtn" aria-haspopup="true" aria-expanded="false">指標<span class="lbl-l">與圖層</span> ▾</button>
+        <button class="ws-btn" id="wsIndBtn" aria-haspopup="true" aria-expanded="false">圖層 ▾</button>
         <div class="ws-menu" id="wsMenu" hidden>
           <h4>QFR 趨勢偵測</h4>
           <div class="klayers" id="wsQfr">
+            <button data-o="q60" title="在 1、5、15 分圖上疊加 60 分 QFR 的關鍵高低點與突破；只畫當時已收完的 60 分 K">60 分關鍵價位</button>
             <button data-o="qfr" title="市場狀態、趨勢方向、突破與價格位置；箭頭標出突破">顯示指標</button>
             <button data-o="qfrLine" title="依偏多／偏空變色的趨勢線。需要後端在 qfr_config.json 開啟 publishTrendLine 才有資料">趨勢線</button>
             <button data-o="qfrRange" title="前一段多方的最高點與前一段空方的最低點（虛線）">前段關鍵高/低點</button>
@@ -99,9 +102,9 @@
           </div>
         </div>
       </div>
-      <button class="ws-btn ws-help" type="button" data-guide="chart" data-title="走勢圖" aria-label="怎麼看走勢圖">？<span class="lbl-l">怎麼看</span></button>
+      <button class="ws-btn ws-help" type="button" data-guide="chart" data-title="圖表" aria-label="怎麼看圖表">？<span class="lbl-l">怎麼看</span></button>
       <span class="ws-gap"></span>
-      <small class="ws-asof" id="kAsof"></small>
+      <div class="ws-dir" id="wsDir" title="QFR 目前狀態，只描述現況，不是預測"></div>
     </div>
     <div class="ws-body">
       <div class="ws-tools" role="toolbar" aria-label="繪圖工具">
@@ -113,6 +116,8 @@
         <div class="ws-chart">
           <div id="tvchart" class="tvchart"></div>
           <div class="ws-leg"><div id="wsLegend"></div><div id="kOhlc" hidden></div></div>
+          <div id="wsEdge" class="ws-edge"></div>
+          <div id="wsLv" class="ws-lv" hidden></div>
           <div id="wsTip" class="ws-tip" hidden></div>
         </div>
         <div class="ws-foot">
@@ -125,25 +130,83 @@
           </div>
           <button class="ws-range-btn" id="wsLatest" title="捲回最新 K 棒">回到最新 ⇥</button>
           <span class="ws-gap"></span>
+          <small class="ws-asof" id="kAsof"></small>
           <span id="wsClock" class="ws-clock"></span>
         </div>
       </div>
       <aside class="ws-side" id="wsSide">
-        <div class="ws-watch">
-          <div class="ws-watch-h"><b>合約清單</b><small>點選切換合約</small></div>
-          <div id="wsWatch"></div>
-        </div>
+        <button class="ws-grip" id="wsGrip" type="button" aria-label="放大或縮小面板"></button>
         <div class="ws-detail">
           <div class="ws-pane" data-s="levels">
             <div id="wsBrief" class="ws-brief"></div>
             <div id="wsQfrCard" class="ws-now ws-qfr"></div>
             <div id="wsNow" class="ws-now"></div>
+            <h4 class="ws-h">今日籌碼解讀 <small id="biasTag"></small></h4>
+            <ul id="insights" class="insights"></ul>
+            <h4 class="ws-h">合約清單 <small>點選切換</small></h4>
+            <div id="wsWatch"></div>
             <h4 class="ws-h">圖上的籌碼價位 <small>由上而下</small></h4>
             <div id="kLevels" class="klevels"></div>
             <div id="wsUser" class="ws-user"></div>
             <button id="kPine" class="btn ghost" title="複製後貼到 TradingView 的 Pine 編輯器，即可在自己的 TradingView 圖表（如 TAIFEX:TXF1!）畫出相同價位">複製 Pine Script</button>
             <div class="legend" id="kLegend" hidden></div>
             <p class="note" id="kNote"></p>
+          </div>
+          <div class="ws-pane" data-s="chips" hidden>
+            <div class="seg ws-sub" id="wsChip">
+              <button data-c="oi" class="on">未平倉分佈</button>
+              <button data-c="flow">盤中成交</button>
+              <button data-c="t">T 字報價</button>
+            </div>
+            <div id="chips">
+            <div data-c="oi">
+    <div class="card">
+      <div class="cardhead">
+        <h2>履約價籌碼分佈 <small id="chipsAsof"></small></h2>
+        <div class="seg" id="chipMode">
+          <button data-m="oi" class="on">未平倉</button>
+          <button data-m="doi">增減</button>
+          <button data-m="vol">成交量</button>
+        </div>
+        <div class="seg" id="chipRange">
+          <button data-r="25">近</button>
+          <button data-r="45" class="on">中</button>
+          <button data-r="400">全</button>
+        </div>
+      </div>
+      <div class="bfhead"><span class="p">Put 賣權（支撐）</span><span>履約價</span><span class="c">Call 買權（壓力）</span></div>
+      <div id="butterfly" class="butterfly"></div>
+    </div>
+            </div>
+            <div data-c="flow" hidden>
+              <div id="wsFlowSum" class="ws-now"></div>
+              <div id="wsFlowTable"></div>
+            </div>
+            <div data-c="t" hidden>
+    <div class="card">
+      <h2>T 字報價 <small id="tAsof"></small></h2>
+      <div class="tablewrap"><table id="ttable" class="ttable"></table></div>
+    </div>
+            </div>
+            </div>
+          </div>
+          <div class="ws-pane" data-s="inst" hidden>
+            <div id="inst">
+    <div id="whale"></div>
+    <div class="card">
+      <h2>外資台指期淨未平倉 <small>口數・近 30 個交易日・折線為期貨收盤</small></h2>
+      <div id="instFutChart" class="chart"></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h2>外資選擇權部位 <small>未平倉契約金額（百萬元）</small></h2><div id="instForeign"></div></div>
+      <div class="card"><h2>自營商選擇權部位 <small>未平倉契約金額（百萬元）</small></h2><div id="instDealer"></div></div>
+    </div>
+    <div class="card">
+      <h2>全市場 Put/Call 未平倉比 <small>&gt;100% 偏多、&lt;100% 偏空（台灣慣例）</small></h2>
+      <div id="pcChart" class="chart short"></div>
+    </div>
+  
+            </div>
           </div>
           <div class="ws-pane" data-s="events" hidden>
             <div class="klayers" id="wsEvFilter">
@@ -157,19 +220,17 @@
             <div id="wsVerSum" class="ws-now"></div>
             <div id="wsVerdicts" class="ws-list"></div>
           </div>
-          <div class="ws-pane" data-s="flow" hidden>
-            <div id="wsFlowSum" class="ws-now"></div>
-            <div id="wsFlowTable"></div>
-          </div>
         </div>
       </aside>
-      <div class="ws-rail" id="wsTabs" role="tablist" aria-label="右側面板">
-        <button data-s="levels" class="on" title="解讀與價位"><i>◎</i>解讀</button>
+      <div class="ws-rail" id="wsTabs" role="tablist" aria-label="側欄">
+        <button data-s="levels" class="on" title="方向、位置與關鍵價位"><i>◎</i>重點</button>
+        <button data-s="chips" title="未平倉分佈、盤中成交、T 字報價"><i>≡</i>籌碼</button>
+        <button data-s="inst" title="外資與自營商部位"><i>◆</i>大戶</button>
         <button data-s="events" title="莊家行為與盤中訊號"><i>⚑</i>事件</button>
         <button data-s="verify" title="支撐壓力驗證紀錄"><i>✓</i>驗證</button>
-        <button data-s="flow" title="盤中籌碼"><i>≋</i>盤中</button>
         <span class="ws-gap"></span>
-        <button id="wsSideBtn" title="顯示或收合右側面板"><i>▤</i>面板</button>
+        <button id="wsSideBtn" title="顯示或收合側欄"><i>▤</i>面板</button>
+        <button id="wsToolBtn" title="履約價走勢、試算與說明"><i>⋯</i>工具</button>
       </div>
     </div>
   </section>
@@ -183,7 +244,7 @@
     </div>
     <div id="vGroups"></div>
     <div class="card">
-      <h2>逐日驗證紀錄 <small>點選可跳到走勢圖上的位置</small></h2>
+      <h2>逐日驗證紀錄 <small>點選可跳到圖表上的位置</small></h2>
       <div class="tablewrap"><table id="vTable" class="ttable"></table></div>
     </div>
   </section>
@@ -214,51 +275,6 @@
       <h2>未平倉逐日走勢 <small id="sOiAsof"></small></h2>
       <div id="sOiChart" class="chart"></div>
       <div class="tablewrap"><table id="sOiTable" class="ttable"></table></div>
-    </div>
-  </section>
-
-  <section id="overview" class="tab on" hidden>
-    <div id="home"></div>
-    <div class="kpis" id="kpis"></div>
-    <div class="card">
-      <h2>多空結構尺 <small>地板（支撐）← 現價 → 天花板（壓力）・藍色虛線框＝預期波動範圍</small></h2>
-      <div id="ruler" class="ruler"></div>
-      <div class="legend" id="rulerLegend"></div>
-    </div>
-    <div class="grid2">
-      <div class="card">
-        <h2>今日籌碼解讀 <small id="biasTag"></small></h2>
-        <ul id="insights" class="insights"></ul>
-        <p class="note">依公開未平倉數據以固定規則產生，僅為資料整理，非投資建議。</p>
-      </div>
-      <div class="card">
-        <h2>各合約未平倉 <small>點選切換</small></h2>
-        <div id="contractList" class="clist"></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="chips" class="tab" hidden>
-    <div class="card">
-      <div class="cardhead">
-        <h2>履約價籌碼分佈 <small id="chipsAsof"></small></h2>
-        <div class="seg" id="chipMode">
-          <button data-m="oi" class="on">未平倉</button>
-          <button data-m="doi">增減</button>
-          <button data-m="vol">成交量</button>
-        </div>
-        <div class="seg" id="chipRange">
-          <button data-r="25">近</button>
-          <button data-r="45" class="on">中</button>
-          <button data-r="400">全</button>
-        </div>
-      </div>
-      <div class="bfhead"><span class="p">Put 賣權（支撐）</span><span>履約價</span><span class="c">Call 買權（壓力）</span></div>
-      <div id="butterfly" class="butterfly"></div>
-    </div>
-    <div class="card">
-      <h2>T 字報價 <small id="tAsof"></small></h2>
-      <div class="tablewrap"><table id="ttable" class="ttable"></table></div>
     </div>
   </section>
 
@@ -296,34 +312,18 @@
     </div>
   </section>
 
-  <section id="inst" class="tab" hidden>
-    <div id="whale"></div>
-    <div class="card">
-      <h2>外資台指期淨未平倉 <small>口數・近 30 個交易日・折線為期貨收盤</small></h2>
-      <div id="instFutChart" class="chart"></div>
-    </div>
-    <div class="grid2">
-      <div class="card"><h2>外資選擇權部位 <small>未平倉契約金額（百萬元）</small></h2><div id="instForeign"></div></div>
-      <div class="card"><h2>自營商選擇權部位 <small>未平倉契約金額（百萬元）</small></h2><div id="instDealer"></div></div>
-    </div>
-    <div class="card">
-      <h2>全市場 Put/Call 未平倉比 <small>&gt;100% 偏多、&lt;100% 偏空（台灣慣例）</small></h2>
-      <div id="pcChart" class="chart short"></div>
-    </div>
-  </section>
-
   <section id="about" class="tab" hidden>
     <div class="card prose">
       <h2>這個系統在做什麼</h2>
       <p>把臺灣期貨交易所公開的台指選擇權（TXO）未平倉、成交與三大法人資料，整理成一眼能讀的圖表，協助判斷主力看待的支撐與壓力區間。</p>
       <h3>第一次用，照這個順序看</h3>
       <ol>
-        <li><b>今日重點</b>：三格看完價格位置、大戶動向、訊號可信度。</li>
-        <li><b>走勢圖</b>：把支撐壓力畫在 K 線上，按「？怎麼看」有圖例。</li>
-        <li><b>大戶動向</b>：外資、自營商往哪邊加碼，以及加碼後隔天行情有沒有跟。</li>
-        <li><b>預測力驗證</b>：用歷史行情回測每一種訊號，分清楚哪些可以信、哪些只是參考。</li>
+        <li><b>規劃</b>：盤後看 60 分 K、歷史牆位與未平倉分佈，先找出關鍵價位。</li>
+        <li><b>追蹤</b>：盤中看 5 分 K，紫色實線是 60 分 QFR 的關鍵高低點，副圖是盤中多空力道。</li>
+        <li><b>檢討</b>：看過去牆位被碰到時是守住、假突破還是失守。</li>
+        <li>側欄依序是重點、籌碼、大戶、事件、驗證；試算與完整統計在「工具」。</li>
       </ol>
-      <p>任何欄位旁邊的 <span class="hp demo">?</span> 都可以點開看白話解釋；每一頁最上方的「怎麼看這一頁」可以收合。</p>
+      <p>任何欄位旁邊的 <span class="hp demo">?</span> 都可以點開看白話解釋；工具頁最上方的「怎麼看這一頁」可以收合。</p>
       <h3>預測力成績單怎麼算</h3>
       <ul>
         <li>命中率＝訊號說對的天數 ÷ 有訊號的天數，全部用盤後公開資料與台指期收盤價回算。</li>
@@ -343,18 +343,18 @@
         <li>未平倉、三大法人：期交所每日盤後公布，本系統每 30 分鐘檢查更新。</li>
         <li>即時價量（日盤＋夜盤）：期交所行情資訊網，每 15 秒更新。即時未平倉交易所不提供，故 OI 為前一交易日盤後值。</li>
         <li>履約價走勢：權利金分 K 與主動買賣力道來自選擇權逐筆成交（近 5 日），當盤尚未入庫的時段以期交所 1 分 K 補上。交易所不公布內外盤，「主動買／主動賣」是以成交價較前一筆上漲或下跌推估的近似值。</li>
-        <li>走勢圖：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts 繪製；台指期近月 1 分 K 來自歷史逐筆資料與期交所行情網（當盤），最新成交價為即時快照，每 3 秒更新。圖上的橫線與右側橫條是所選合約的未平倉籌碼位置。</li>
+        <li>圖表：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts 繪製；台指期近月 1 分 K 來自歷史逐筆資料與期交所行情網（當盤），最新成交價為即時快照，每 3 秒更新。圖上的橫線與右側橫條是所選合約的未平倉籌碼位置。</li>
       </ul>
-      <h3>QFR 均線＋乖離參考線</h3>
+      <h3>QFR 趨勢偵測</h3>
       <ul>
-        <li>參數依序為：均線長度、斜率回看根數、乖離倍數 1／2／3、ATR 長度（預設 60 10 1 2 3 20），可在走勢圖的「指標與圖層」調整，依目前的 K 線週期計算。</li>
-        <li>趨勢線是收盤價的簡單移動平均；均線高於「斜率回看」根之前的值為多方趨勢（紅），否則為空方趨勢（綠）。</li>
-        <li>乖離參考線是均線加減 1、2、3 倍 ATR。「破」＝收盤穿越均線；「退」＝乖離超過第 2 條參考線後收回線內。</li>
+        <li>市場狀態：收盤在前段關鍵高低點之間是「區間震盪」，站上高點是「多方趨勢」，跌破低點是「空方趨勢」。</li>
+        <li>60 分 QFR 用來看方向，5 分 QFR 用來看短線。疊在小週期圖上的 60 分價位，只使用當時已收完的 60 分 K。</li>
+        <li>用 2022 年至今的資料回測，QFR 突破搭配籌碼牆的進出場規則沒有通過驗證，因此這裡只描述現況，不當成買賣訊號。</li>
       </ul>
       <h3>歷史牆位、驗證與事件</h3>
       <ul>
-        <li>歷史牆位：系統把每個交易日盤後的 Call 牆、Put 牆、最大痛點存進本機資料庫（data/hist.db），在走勢圖上畫成隨時間變動的階梯線。所選合約是月選時顯示月選，其餘顯示當時最近結算的合約。</li>
-        <li>支撐壓力驗證：每天的牆位用下一個夜盤加日盤的台指期 1 分 K 評分，分為未測試、守住、假突破、失守，統計結果在「驗證統計」分頁；圖上的「守／假／失」標記是牆位被觸及的位置。</li>
+        <li>歷史牆位：系統把每個交易日盤後的 Call 牆、Put 牆、最大痛點存進本機資料庫（data/hist.db），在圖表上畫成隨時間變動的階梯線。所選合約是月選時顯示月選，其餘顯示當時最近結算的合約。</li>
+        <li>支撐壓力驗證：每天的牆位用下一個夜盤加日盤的台指期 1 分 K 評分，分為未測試、守住、假突破、失守，統計結果在「工具 → 完整驗證統計」；圖上的「守／假／失」標記是牆位被觸及的位置。</li>
         <li>莊家行為事件：盤後偵測牆位移動、大量建倉、牆位減倉、失守後隔日的部位反應、結算位置、外資期貨大幅調整；交易時段另外偵測觸及或突破牆位、牆前放量、單一履約價爆量。</li>
         <li>盤中籌碼：交易所不公布盤中未平倉與內外盤。系統在交易時段每分鐘記錄各履約價成交（伺服器必須開著才會累積），收盤後改用逐筆成交回補；主動買賣方向是推估值。</li>
       </ul>

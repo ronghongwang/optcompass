@@ -3,7 +3,7 @@
 :root[data-theme="light"] { color-scheme: light; }
 html { -webkit-tap-highlight-color: transparent; }
 button, select, a, summary, label { touch-action: manipulation; }
-.ti, .tab-more { display: none; }
+.tab-more { display: none; }
 html, body { overscroll-behavior-y: none; } /* 裝成 App 後不要整頁橡皮筋回彈、誤觸下拉重新整理 */
 .tabs-more { display: contents; }
 
@@ -26,7 +26,6 @@ footer { padding-bottom: calc(30px + var(--sab)); }
   .seg button { min-height: 36px; padding: 6px 13px; }
   .klayers button { min-height: 36px; padding: 6px 13px; }
   .ws-btn, .ws-tool, .ws-range button, .ws-range-btn { min-height: 36px; }
-  .clist button { padding: 12px 4px; }
   .hp-x { width: 40px; height: 40px; right: 4px; top: 4px; }
   .slider { height: 44px; }
 }
@@ -43,12 +42,9 @@ footer { padding-bottom: calc(30px + var(--sab)); }
 .install .btn { flex: none; }
 .install-x { flex: none; width: 40px; height: 40px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 8px; }
 
-/* ---------- 手機直向：精簡頁首 + 底部導覽 ---------- */
+/* ---------- 手機：精簡頁首。圖表頁的下方面板樣式在 workspace.css ---------- */
 @media (max-width: 700px) {
-  :root { --nav-h: 58px; }
-  body { padding-bottom: calc(var(--nav-h) + var(--sab)); }
-
-  .top, body.ws-on .top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px;
+  .top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px;
     padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
   .brand { white-space: nowrap; }
   .brand small { display: none; }
@@ -62,76 +58,6 @@ footer { padding-bottom: calc(30px + var(--sab)); }
   .controls .sel span { flex: none; }
   .controls .sel select { flex: 1; min-width: 0; }
   main { padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
-
-  .tabs, body.ws-on .tabs { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 25; overflow: visible;
-    display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; align-items: stretch;
-    height: calc(var(--nav-h) + var(--sab)); padding: 0 env(safe-area-inset-right) var(--sab) env(safe-area-inset-left);
-    background: var(--panel); border-bottom: 0; border-top: 1px solid var(--line); }
-  .tabs > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-    padding: 4px 2px; border-radius: 0; font-size: 11px; line-height: 1.2; min-width: 0; }
-  .tabs > button.on, .tabs:has(.tabs-more .on) > .tab-more { background: none; color: var(--brand); font-weight: 600; }
-  .ti { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-  .tab-more .ti circle { fill: currentColor; stroke: none; }
-
-  .tabs-more { display: none; position: absolute; right: max(8px, env(safe-area-inset-right)); bottom: calc(100% + 8px); width: min(220px, calc(100vw - 16px));
-    padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
-  .tabs.open .tabs-more { display: grid; }
-  .tabs-more button { text-align: left; padding: 0 14px; min-height: 46px; font-size: 14px; border-radius: 8px; }
-  .tabs-more button.on { background: var(--panel2); color: var(--brand); }
-
-  /* 走勢圖：面板切換列改成貼在面板上方，不和底部導覽疊在一起 */
-  .ws-body, .ws-body.noside { display: flex; flex-direction: column; }
-  .ws-rail { order: 1; position: sticky; top: 0; bottom: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px 0; }
-  .ws-rail button { width: auto; flex: 1; min-height: 44px; }
-  .ws-side { order: 2; border-top: 0; }
-  /* 走勢圖頁首縮成一列：羅盤圖示｜合約｜報價狀態｜深淺色，把高度讓給圖表 */
-  body.ws-on .top { grid-template-columns: auto minmax(0, 1fr) auto auto; padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; }
-  body.ws-on .brand > div, body.ws-on .controls .sel span { display: none; }
-  body.ws-on .controls .sel { grid-area: 1 / 2; }
-  body.ws-on .controls .live { grid-area: 1 / 3; padding: 6px 9px; }
-  body.ws-on .controls .icon { grid-area: 1 / 4; }
-  body.ws-on .controls .sel select { min-height: 40px; padding: 6px 8px; }
-  body.ws-on .controls .icon { width: 40px; height: 40px; }
-
-  /* 工具列兩列：報價＋指標按鈕，下面一整列週期切換（好按） */
-  .ws { --ws-h: max(340px, calc(100dvh - var(--nav-h) - var(--sab) - max(6px, env(safe-area-inset-top)) - 148px)); }
-  .ws-main { height: var(--ws-h); min-height: 0; }
-  .ws-bar { padding: 6px 12px; gap: 6px 8px; }
-  .ws-bar .kquote { flex: 1; min-width: 0; flex-wrap: nowrap; white-space: nowrap; gap: 8px; }
-  .ws-bar .kquote > span:first-child, .ws-bar .kquote > span:last-child:not(.chg) { display: none; }
-  .ws-bar .kquote b { font-size: 21px; }
-  .ws-bar .kquote .chg { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
-  .ws-bar .seg { order: 5; flex: 0 0 100%; display: flex; }
-  .ws-bar .seg button { flex: 1; padding: 6px 0; }
-  .ws-bar .ws-gap, .lbl-l { display: none; }
-  .ws-pop { position: static; }
-  /* 指標選單改成底部彈出面板 */
-  .ws-menu { position: fixed; z-index: 24; top: auto; left: 0; right: 0; bottom: calc(var(--nav-h) + var(--sab)); width: auto;
-    max-height: min(70dvh, 520px); overflow-y: auto; padding: 16px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left));
-    border-radius: 16px 16px 0 0; border-width: 1px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.35); }
-  .ws-menu::before { content: ""; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: -6px auto 12px; }
-  .ws-params { grid-template-columns: repeat(3, 1fr); }
-
-  /* 繪圖工具浮在圖表左側，不佔版面 */
-  .ws-body { position: relative; }
-  .ws-tools { position: absolute; z-index: 4; left: 6px; top: calc(var(--ws-h) * .54); flex-direction: column; gap: 2px; padding: 3px;
-    border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--panel) 86%, transparent);
-    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-  .ws-tool { width: 36px; height: 36px; }
-
-  /* 圖例：字縮小，開高低收自成一列 */
-  .ws-leg { left: 6px; right: 60px; top: 4px; font-size: 11px; }
-  .lg { padding: 0 4px; gap: 0 7px; }
-  .lg.main .nm { font-size: 12.5px; flex: 0 0 100%; }
-  .lg.main .nm small { display: none; }
-  .lg .ohlc { gap: 0 6px; }
-  .lg .eye { font-size: 14px; padding: 2px 6px 2px 0; }
-  .lg-tog { min-height: 24px; line-height: 22px; padding: 0 9px; }
-  .ws-foot { overflow-x: auto; scrollbar-width: none; padding: 3px 6px; }
-  .ws-foot::-webkit-scrollbar { display: none; }
+  .tabs button { min-height: 40px; }
   .tablewrap { max-height: 70dvh; -webkit-overflow-scrolling: touch; }
-}
-@media (max-width: 700px) {
-  .ws-range button, .ws-range-btn { white-space: nowrap; padding: 4px 8px; }
-  .ws-clock { display: none; }
 }

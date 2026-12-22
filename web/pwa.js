@@ -24,16 +24,19 @@
     if (standalone()) document.documentElement.classList.add('standalone');
     const tabs = $('#tabs'), more = $('#tabMore'), sheet = $('#tabsMore');
 
-    // 底部導覽的「更多」選單
+    // 工具選單
     const setMore = open => { tabs.classList.toggle('open', open); more.setAttribute('aria-expanded', open); };
-    more.addEventListener('click', e => { e.stopPropagation(); setMore(!tabs.classList.contains('open')); });
+    const flip = e => { e.stopPropagation(); setMore(!tabs.classList.contains('open')); };
+    more.addEventListener('click', flip); $('#wsToolBtn').addEventListener('click', flip);
     document.addEventListener('click', e => { if (!e.target.closest('#tabMore')) setMore(false); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') setMore(false); });
 
     // 分頁深連結：#chart、#inst…（主畫面捷徑會用到），切換分頁時回到頂端
     const ids = [...tabs.querySelectorAll('button[data-tab]')].map(b => b.dataset.tab);
+    const PANES = { overview: 'levels', chips: 'chips', inst: 'inst', events: 'events' }; // 舊分頁的連結改開側欄
     const fromHash = () => {
       const id = location.hash.slice(1);
+      if (PANES[id]) { tabs.querySelector('[data-tab="chart"]').click(); WS.side(PANES[id]); return; }
       const b = ids.includes(id) && tabs.querySelector(`button[data-tab="${id}"]`);
       if (b && !b.classList.contains('on')) b.click();
     };

@@ -7,7 +7,7 @@ const cls = n => n > 0 ? 'up' : n < 0 ? 'down' : '';
 const MULT = 50; // 台指選擇權每點 50 元
 const NEAR = 0.08; // 籌碼牆搜尋範圍：現價 ±8%
 
-const S = { eod: null, live: null, tick: null, liveErr: false, code: null, tab: 'overview', mode: 'oi', range: 45, rentCode: null };
+const S = { eod: null, live: null, tick: null, liveErr: false, code: null, tab: 'chart', mode: 'oi', range: 45, rentCode: null };
 
 /* ---------- 計算 ---------- */
 function expiryMs(c) { return Date.parse(c.expiry + 'T13:30:00+08:00'); }
@@ -147,44 +147,10 @@ function barLine(el, dates, bars, line) {
 const kpi = (l, v, s = '', c = '') => `<div class="kpi"><div class="l">${window.Guide ? Guide.h(l) : l}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></div>`;
 
 /* ---------- 各頁 ---------- */
-function renderOverview(m) {
-  if (window.Guide) Guide.home(m);
-  const spot = S.live && S.live.spot;
-  const pct = m.ref ? m.chg / m.ref * 100 : 0;
-  $('#kpis').innerHTML =
-    kpi(m.futName, fmt(m.F), `<span class="${cls(m.chg)}">${sgn(m.chg)}（${sgn(pct, 2)}%）</span>${spot ? ' · 現貨 ' + fmt(spot.last) : ''}`, cls(m.chg)) +
-    kpi('最大痛點', fmt(m.pain), `距現價 ${sgn(m.pain - m.F)} 點`, 'acc') +
-    kpi('Call 牆（壓力）', fmt(m.callWall.k), `${fmt(m.callWall.coi)} 口 · 增減 ${sgn(m.callWall.cdoi)}`, 'cc') +
-    kpi('Put 牆（支撐）', fmt(m.putWall.k), `${fmt(m.putWall.poi)} 口 · 增減 ${sgn(m.putWall.pdoi)}`, 'cp') +
-    kpi('P/C 未平倉比', m.pcr == null ? '—' : fmt(m.pcr * 100, 1) + '%', `Put ${fmt(m.sumP)} / Call ${fmt(m.sumC)}`) +
-    kpi('預期波動（1σ）', '±' + fmt(m.sd), `${fmt(m.F - m.sd)} ～ ${fmt(m.F + m.sd)}`) +
-    kpi('距結算', m.days > 0 ? (m.days >= 1 ? fmt(m.days, 1) + ' 天' : fmt(m.days * 24, 1) + ' 小時') : '已結算', m.c.expiry + ' 13:30');
-
-  const vals = [m.putWall.k, m.callWall.k, m.pain, m.F, m.F - m.sd, m.F + m.sd];
-  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.08 || 100; lo -= pad; hi += pad;
-  const P = v => ((v - lo) / (hi - lo) * 100).toFixed(2) + '%';
-  const a = Math.min(m.putWall.k, m.callWall.k), b = Math.max(m.putWall.k, m.callWall.k);
-  $('#ruler').innerHTML =
-    `<div class="track"></div>` +
-    `<div class="zone" style="left:${P(a)};width:${((b - a) / (hi - lo) * 100).toFixed(2)}%"></div>` +
-    `<div class="band" style="left:${P(m.F - m.sd)};width:${(2 * m.sd / (hi - lo) * 100).toFixed(2)}%"></div>` +
-    `<div class="mk t price" style="left:${P(m.F)}">現價<b>${fmt(m.F)}</b></div>` +
-    `<div class="mk b cp" style="left:${P(m.putWall.k)}"><b>${fmt(m.putWall.k)}</b>Put 牆</div>` +
-    `<div class="mk b cc" style="left:${P(m.callWall.k)}"><b>${fmt(m.callWall.k)}</b>Call 牆</div>` +
-    (Math.abs(m.pain - m.putWall.k) > (hi - lo) * 0.09 && Math.abs(m.pain - m.callWall.k) > (hi - lo) * 0.09
-      ? `<div class="mk b acc" style="left:${P(m.pain)}"><b>${fmt(m.pain)}</b>最大痛點</div>` : '');
-  $('#rulerLegend').innerHTML = `<span><i style="background:var(--put)"></i>Put 牆 ${fmt(m.putWall.k)}</span><span><i style="background:var(--accent)"></i>最大痛點 ${fmt(m.pain)}</span><span><i style="background:var(--call)"></i>Call 牆 ${fmt(m.callWall.k)}</span><span><i style="background:var(--blue)"></i>預期波動 ±${fmt(m.sd)}</span>`;
-
+function renderInsights(m) {
   const ins = insights(m);
   $('#insights').innerHTML = ins.list.map(i => `<li class="${i.c}">${i.t}</li>`).join('');
   $('#biasTag').outerHTML = `<small id="biasTag"><span class="tag ${ins.score >= 2 ? 'bull' : ins.score <= -2 ? 'bear' : 'neu'}">${ins.score >= 2 ? '籌碼偏多' : ins.score <= -2 ? '籌碼偏空' : '多空中性'}</span></small>`;
-
-  const now = Date.now();
-  $('#contractList').innerHTML = S.eod.contracts.filter(c => expiryMs(c) > now - 864e5).map(c => {
-    const co = c.strikes.reduce((a, s) => a + s[1], 0), po = c.total_oi - co, t = c.total_oi || 1;
-    return `<button data-code="${c.code}" class="${c.code === S.code ? 'on' : ''}"><span><b>${c.code}</b> <small>${c.label}</small></span><span>${fmt(c.total_oi)} 口</span>` +
-      `<span class="bar"><i style="width:${po / t * 100}%;background:var(--put)"></i><i style="width:${co / t * 100}%;background:var(--call)"></i></span></button>`;
-  }).join('');
 }
 
 function insights(m) {
@@ -404,7 +370,7 @@ class OIProfile {
     const h = Math.max(2, Math.min(9, px * mult * 0.42));
     const vis = [...acc.values()].filter(r => { const y = Y(r.k); return y != null && y > -10 && y < size.height + 10; });
     const max = Math.max(1, ...vis.map(r => Math.max(r.coi, r.poi)));
-    const nw = narrow(), W = Math.min(size.width * (nw ? .2 : .3), 240), lab = nw ? .45 : .15, call = cssv('--call'), put = cssv('--put'); // 窄螢幕橫條縮短、只標最大的幾檔
+    const nw = narrow(), W = Math.min(size.width * (nw ? .18 : .2), 240), lab = .45, call = cssv('--call'), put = cssv('--put'); // 窄螢幕橫條縮短、只標最大的幾檔
     ctx.font = '10px -apple-system, "PingFang TC", sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (const r of vis) {
       const y = Y(r.k), wc = r.coi / max * W, wp = r.poi / max * W;
@@ -500,9 +466,13 @@ function setChartData(reset) {
   K.candle.setData(data); K.vol.setData(data.map(volBar));
   if (window.WS) WS.onData(data);
   if (reset) {
-    const n = data.length, show = K.tf === 'D' ? 45 : K.tf === 60 ? 110 : 160;
-    K.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + (narrow() ? 5 : 14) });
-    K.chart.priceScale('right').applyOptions({ autoScale: true });
+    const view = () => {
+      const n = K.candle.data().length, show = narrow() ? 70 : K.tf === 'D' ? 45 : K.tf === 60 ? 110 : 160;
+      K.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + (narrow() ? 8 : show * .13) });
+      K.chart.priceScale('right').applyOptions({ autoScale: true });
+    };
+    view();
+    if (!K.ready) { K.ready = true; setTimeout(view, 150); } // 首次載入時圖表可能還沒取得寬度，版面就緒後再套一次
   }
 }
 
@@ -564,7 +534,8 @@ function renderChart(m) {
     K.lines.forEach(l => K.candle.removePriceLine(l)); K.lines = [];
     for (const l of mergeLevels(on, '／')) K.lines.push(K.candle.createPriceLine({
       price: l.price, color: cssv(l.c), lineWidth: l.main && l.g !== 'sd' ? 2 : 1,
-      lineStyle: l.g === 'sd' ? 1 : l.g === 'pain' ? 2 : l.main ? 0 : 3, axisLabelVisible: true, title: short(l.title) }));
+      lineStyle: l.g === 'sd' ? 1 : l.g === 'pain' ? 2 : l.main ? 0 : 3, axisLabelVisible: false, // 標籤由 workspace.js 統一挑選
+      title: short(l.title) }));
   }
   K.prof.rows = m.rows.filter(r => r.coi || r.poi); K.prof.F = m.F; K.prof.on = K.layers.prof;
   if (K.prof.req) K.prof.req();
@@ -737,7 +708,7 @@ function renderStrike(m) {
 function render() {
   if (!S.eod) return;
   const m = model();
-  ({ chart: renderChart, strike: renderStrike, overview: renderOverview, chips: renderChips, settle: renderSettle, rent: renderRent, inst: renderInst, verify: () => { if (window.Guide) Guide.score(); if (window.WS) WS.renderVerify(); }, about: () => {} })[S.tab](m);
+  ({ chart: renderChart, strike: renderStrike, settle: renderSettle, rent: renderRent, verify: () => { if (window.Guide) Guide.score(); if (window.WS) WS.renderVerify(); }, about: () => {} })[S.tab](m);
   $('#footAsof').textContent = `未平倉資料日 ${S.eod.asof}`;
 }
 
@@ -815,7 +786,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   seg('#chipMode', 'mode', 'm'); seg('#chipRange', 'range', 'r', true);
   $('#contract').onchange = e => setContract(e.target.value);
-  $('#contractList').onclick = e => { const b = e.target.closest('button'); if (b) setContract(b.dataset.code); };
   $('#settleSlider').oninput = render;
   ['#rPut', '#rCall', '#rWing', '#rLots'].forEach(id => $(id).addEventListener('change', render));
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
