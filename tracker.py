@@ -254,10 +254,15 @@ def report():
                 now=srv.wall_now())
 
 
-def start(server_module):
+def attach(server_module, **kw):
+    """建立追蹤器，不啟動背景執行緒。"""
     global srv, live
     srv = server_module
-    live = Tracker(A._db, A._lock)
+    live = Tracker(A._db, A._lock, **kw)
+
+
+def start(server_module):
+    attach(server_module)
     threading.Thread(target=loop, daemon=True).start()
 
 

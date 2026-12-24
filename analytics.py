@@ -902,12 +902,17 @@ def collector():
         time.sleep(max(5, 60 - (time.time() - t)))
 
 
-def start(server_module):
+def attach(server_module):
+    """開啟歷史庫，不啟動背景執行緒。"""
     global srv, _db
     srv = server_module
     _db = sqlite3.connect(os.path.join(srv.DATA, "hist.db"), check_same_thread=False)
     _db.execute("pragma journal_mode=wal")
     _db.executescript(SCHEMA)
     state["ready"] = bool(q("select 1 from verdict limit 1"))
+
+
+def start(server_module):
+    attach(server_module)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=collector, daemon=True).start()

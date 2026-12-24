@@ -3,3 +3,6 @@ __pycache__/
 .claude/
 .DS_Store
 .env
+seed/
+.vercel
+.env*

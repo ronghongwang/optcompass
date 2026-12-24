@@ -1,0 +1,10 @@
+# 只上傳部署需要的檔案；金鑰與本機資料庫絕不上傳
+/*
+!/api
+!/web
+!/seed
+!/*.py
+!/qfr_config.json
+!/vercel.json
+__pycache__
+.env*

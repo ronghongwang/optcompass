@@ -312,7 +312,7 @@ function renderInst() {
 }
 
 /* ---------- TradingView 走勢圖：把籌碼位置投影到 K 線上 ---------- */
-const K = { chart: null, candle: null, vol: null, prof: null, lines: [], bars: [], tf: 5, fillAt: 0, sig: '', m: null, lv: [], src: '',
+const K = { chart: null, candle: null, vol: null, prof: null, lines: [], bars: [], tf: 5, fillAt: 0, sig: '', m: null, lv: [], src: '', clock: null,
             layers: { wall: true, pain: true, sd: true, prof: true, fit: true } };
 const narrow = () => innerWidth < 700; // 手機寬度：標籤用短名稱、右側留白縮小
 const cssv = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -384,6 +384,44 @@ class OIProfile {
   }
 }
 
+// 目前這根 K 棒還有幾秒收盤；now 為台灣牆上秒數（與 K 棒時間同制），非交易時段回傳 null
+function barLeft(now, tf) {
+  const day = Math.floor(now / 86400), sec = now - day * 86400, wd = (day + 4) % 7; // 0＝週日
+  const isDay = sec >= 31500 && sec < 49500 && wd >= 1 && wd <= 5; // 08:45～13:45
+  const night = sec >= 54000 ? wd >= 1 && wd <= 5 : sec < 18000 && wd >= 2; // 15:00～隔日 05:00
+  if (!isDay && !night) return null;
+  if (tf === 'D') return isDay ? 49500 - sec : null; // 日 K 只含日盤
+  const len = tf * 60, base = isDay ? 31500 : 0; // 與 aggregate() 相同：日盤從 08:45 起算
+  return Math.min(base + (Math.floor((sec - base) / len) + 1) * len, isDay ? 49500 : 86400) - sec;
+}
+function fmtLeft(s) {
+  s = Math.max(0, Math.ceil(s));
+  const h = Math.floor(s / 3600), p = n => String(n).padStart(2, '0'), ms = p(Math.floor(s / 60) % 60) + ':' + p(s % 60);
+  return h ? h + ':' + ms : ms;
+}
+
+// 縱軸現價標籤下方的收盤倒數；由圖表元件繪製，縮放、拖曳時自動跟著現價
+class BarCountdown {
+  constructor() {
+    this.text = ''; this.price = null; this.color = '#888';
+    this.views = [{ coordinate: () => this.series.priceToCoordinate(this.price) + 17, text: () => this.text,
+                    textColor: () => '#fff', backColor: () => this.color, visible: () => this.shown() }];
+  }
+  attached(p) { this.series = p.series; this.req = p.requestUpdate; }
+  detached() { this.series = this.req = null; }
+  updateAllViews() {}
+  priceAxisViews() { return this.shown() ? this.views : []; }
+  shown() { return !!this.text && !!this.series && this.price != null && this.series.priceToCoordinate(this.price) != null; }
+  tick() {
+    if (!this.series) return;
+    const t = S.tick, now = t ? (Date.now() + K.clock) / 1000 : 0, b = K.candle.data().slice(-1)[0];
+    const left = b && t && now - t.t < 180 ? barLeft(now, K.tf) : null; // 3 分鐘沒有成交（例如國定假日）就不倒數
+    const text = left == null ? '' : fmtLeft(left);
+    if (b) { this.price = b.close; this.color = cssv(b.close >= b.open ? '--up' : '--down'); }
+    if (text !== this.text) { this.text = text; this.req(); }
+  }
+}
+
 function themeChart() {
   if (!K.chart) return;
   const up = cssv('--up'), dn = cssv('--down');
@@ -424,6 +462,7 @@ function initChart() {
   K.vol = K.chart.addSeries(LC.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
   K.chart.priceScale('vol').applyOptions({ scaleMargins: { top: .84, bottom: 0 } });
   K.prof = new OIProfile(); K.candle.attachPrimitive(K.prof);
+  K.count = new BarCountdown(); K.candle.attachPrimitive(K.count);
   K.chart.subscribeCrosshairMove(p => {
     const b = p && p.seriesData && p.seriesData.get(K.candle);
     $('#kOhlc').innerHTML = b ? `<span>開 ${fmt(b.open)}</span><span>高 ${fmt(b.high)}</span><span>低 ${fmt(b.low)}</span><span class="${cls(b.close - b.open)}">收 ${fmt(b.close)}</span>` : '';
@@ -519,6 +558,8 @@ async function pollTick() {
     const p = S.tick;
     j.at = Date.now(); j.fresh = j.now - j.t < 180; // 3 分鐘內有成交才算盤中
     j.dv = p && p.id === j.id && j.vol >= p.vol ? (p.dv || 0) + j.vol - p.vol : 0;
+    // 倒數以伺服器時間為準，不受裝置時鐘誤差影響；now 只到整秒，取觀察到的最大差值最接近實際
+    const off = j.now * 1000 - j.at; K.clock = K.clock == null || Math.abs(off - K.clock) > 5000 ? off : Math.max(K.clock, off);
     S.tick = j;
     if (S.tab === 'chart') { applyTick(); render(); }
   } catch (e) { /* 下一輪再試 */ } finally { tickBusy = false; }
@@ -807,6 +848,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadEod(true);
   const every = (fn, ms) => setInterval(() => { if (!document.hidden) fn(); }, ms); // 在背景時不輪詢，省電省流量
   every(pollTick, 3000);
+  every(() => { if (K.count && S.tab === 'chart') K.count.tick(); }, 250);
   every(loadKline, 30000);
   every(loadStrike, 20000);
   every(pollLive, 15000);

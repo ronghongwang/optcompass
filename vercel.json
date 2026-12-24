@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "",
+  "outputDirectory": "web",
+  "regions": ["hnd1"],
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 120,
+      "includeFiles": "{*.py,qfr_config.json,seed/**}",
+      "excludeFiles": "web/**"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/healthz", "destination": "/api/index" }
+  ]
+}

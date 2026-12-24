@@ -30,7 +30,7 @@ import tracker
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
-DATA = os.path.join(ROOT, "data")
+DATA = os.environ.get("DATA_DIR") or os.path.join(ROOT, "data")
 KBAR_DIR = os.path.join(DATA, "kbar")
 FLOW_DIR = os.path.join(DATA, "flow")
 LIVE_DIR = os.path.join(DATA, "kbar_live")
@@ -84,7 +84,10 @@ def http(url, body=None, headers=None, timeout=60):
         cmd = ["curl", "-s", "--fail", "-m", str(timeout), "-H", "@-", url]
         if data is not None:
             cmd += ["--data-binary", data.decode()]
-        r = subprocess.run(cmd, input="".join(f"{k}: {v}\n" for k, v in headers.items()).encode(), capture_output=True)
+        try:
+            r = subprocess.run(cmd, input="".join(f"{k}: {v}\n" for k, v in headers.items()).encode(), capture_output=True)
+        except OSError:  # 主機沒有 curl（例如 Vercel）
+            raise RuntimeError(f"連線失敗：{urllib.parse.urlsplit(url).hostname}") from None
         if r.returncode:
             raise RuntimeError(f"連線失敗：{urllib.parse.urlsplit(url).hostname}（curl {r.returncode}）") from None
         return r.stdout

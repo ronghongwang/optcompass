@@ -70,6 +70,11 @@ class Secret(unittest.TestCase):
         self.assertNotIn("SECRET", str(c.exception))
         self.assertIsNone(c.exception.__cause__)
 
+    def test_no_curl_hides_token(self):
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError), self.assertRaises(RuntimeError) as c:
+            self.call("/ok")
+        self.assertEqual(str(c.exception), "連線失敗：127.0.0.1")
+
 
 if __name__ == "__main__":
     unittest.main()

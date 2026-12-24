@@ -477,7 +477,7 @@
       all.push({ price: W.last[k], title: W.names[k] || k.toUpperCase(), name: W.names[k], color: o.color, wall: false, obj: W.s[k], key: 'lastValueVisible' });
     }
     const lg = $('#wsLegend').firstElementChild, top = lg ? lg.offsetHeight + 10 : 8; // 圖例第一列底下才放標籤
-    const busy = [F, ...W.lines].map(Y).filter(y => y != null), up = [], dn = [];
+    const busy = [F, ...W.lines].map(Y).filter(y => y != null).concat(K.count.shown() ? Y(F) + 17 : []), up = [], dn = [];
     let n = 0; W.hid = [];
     for (const c of all.sort((a, b) => b.wall - a.wall || Math.abs(a.price - F) - Math.abs(b.price - F))) {
       const y = Y(c.price), inside = y != null && y > top + 10 && y < H - 10;
@@ -864,7 +864,7 @@
     set('#rvRows', '<thead><tr><th>劇本</th><th>前向筆數</th><th>前向勝率</th><th>前向淨報酬</th><th>前向對照組</th><th>回測筆數</th><th>回測勝率</th><th>回測淨報酬</th><th>回測對照組</th><th>回測同筆數範圍</th><th>判讀</th></tr></thead><tbody>' +
       R.rows.map((r, i) => `<tr${i === R.rows.length - 1 ? ' class="rv-sum"' : ''}><td>${r.name}</td><td>${r.n}</td><td>${p0(r.win)}</td><td>${pc3(r.pct)}</td><td>${pc3(r.ctl)}</td>` +
         `<td>${r.bt_n}</td><td>${p0(r.bt_win)}</td><td>${pc3(r.bt_pct)}</td><td>${pc3(r.bt_ctl)}</td><td>${r.range ? `${pc3(r.range[0])} ～ ${pc3(r.range[1])}` : '—'}</td><td>${RVV[r.verdict]}</td></tr>`).join('') + '</tbody>');
-    set('#rvNote', `每組滿 ${R.min_n} 筆才下判讀。八組劇本在回測中都沒有通過驗證，這張表用來檢查前向表現有沒有偏離回測，不是買賣建議。報酬已扣手續費、期交稅與滑價；前向對照組用前 30 個交易日同一時刻進場，回測對照組用前後各 30 個交易日。`);
+    set('#rvNote', `${R.snapshot ? `這裡是 ${R.snapshot} 部署時的紀錄快照，之後的前向紀錄只存在執行追蹤程式的主機上。` : ''}每組滿 ${R.min_n} 筆才下判讀。八組劇本在回測中都沒有通過驗證，這張表用來檢查前向表現有沒有偏離回測，不是買賣建議。報酬已扣手續費、期交稅與滑價；前向對照組用前 30 個交易日同一時刻進場，回測對照組用前後各 30 個交易日。`);
   };
 
   /* ---------- 資料載入 ---------- */
