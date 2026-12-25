@@ -627,7 +627,7 @@
     const row = (k, v, sub) => `<div class="vrow"><span>${k}${sub ? `<small>${sub}</small>` : ''}</span><b>${v}</b></div>`;
     const size = e.pct == null ? '' : e.pct >= 80 ? '比同時刻平常大' : e.pct <= 20 ? '比同時刻平常小' : '和同時刻平常差不多';
     const r10 = v => fmt(Math.round(v / 10) * 10);
-    set('#wsSpace', `<h4>今日空間<small>交易日 ${md(X.tdate)}・估到 13:45 收盤</small></h4>` +
+    set('#wsSpace', `<h4>今日空間<small>交易日 ${md(X.tdate)}・估到 13:45 收盤</small>${Ev.tag('space')}</h4>` +
       `<div class="sp-big"><b>約 ${r10(e.mid)} 點</b><span>${X.m > 0 ? '從現在起還可能走的全距' : '整個交易日可能走的全距'}<small>常見範圍 ${r10(e.low)}～${r10(e.high)} 點</small></span></div>` +
       `<div class="sp-bar" role="img" aria-label="已走區間 ${fmt(lo)} 到 ${fmt(hi)}，現價 ${fmt(F)}"><i class="rg" style="left:${x(lo)};width:calc(${x(hi)} - ${x(lo)})"></i><i class="px" style="left:${x(F)}"></i></div>` +
       `<div class="bf-ends"><span>${fmt(a)}</span><span>現價 ${fmt(F)}</span><span>${fmt(b)}</span></div>` +
@@ -643,7 +643,8 @@
   // 白話解讀：把位置、方向、盤中力道、結算各講一句
   function renderBrief(m) {
     const F = m.F, cw = m.callWall.k, pw = m.putWall.k, rows = [];
-    const add = (k, c, main, sub) => rows.push(`<div class="bf-row ${c}"><span class="k">${k}</span><span>${main}${sub ? `<small>${sub}</small>` : ''}</span></div>`);
+    const EVK = { 位置: 'wall', 方向: 'qfr', 短線: 'qfr', 盤中: 'flow' };
+    const add = (k, c, main, sub) => rows.push(`<div class="bf-row ${c}"><span class="k">${k}</span><span>${main}${sub ? `<small>${sub}</small>` : ''}${EVK[k] ? Ev.tag(EVK[k]) : ''}</span></div>`);
     const far = `Put 集中區 <b>${fmt(pw)}</b>、Call 集中區 <b>${fmt(cw)}</b>`, tp = k => spaceOk() ? `，觸及機率 ${pctP(touchP(k, F))}` : '';
     if (F > cw) add('位置', '', `現價 <b>${fmt(F)}</b> 已越過 Call 集中區 <b>${fmt(cw)}</b>，高出 ${fmt(F - cw)} 點`, '部位是出場還是增加，要等盤後未平倉公布才看得出來。');
     else if (F < pw) add('位置', '', `現價 <b>${fmt(F)}</b> 已越過 Put 集中區 <b>${fmt(pw)}</b>，低了 ${fmt(pw - F)} 點`, '部位是出場還是增加，要等盤後未平倉公布才看得出來。');
@@ -669,7 +670,7 @@
   }
 
   function renderSide() {
-    renderUser(); renderWatch(); if (W.m) { renderSpace(W.m); Stop.render(); renderBrief(W.m); } renderQfr(); renderDir(); renderPane(); renderTrack();
+    renderUser(); renderWatch(); if (W.m) { Handoff.render(); renderSpace(W.m); Stop.render(); renderBrief(W.m); } renderQfr(); renderDir(); renderPane(); renderTrack();
     if (!W.hist || !W.hist.state.ready) { const w = waiting(); set('#wsNow', w); if (W.evFilter !== 'alert') set('#wsEvents', w); set('#wsVerdicts', w); set('#wsVerSum', ''); renderFlow(); return; }
     const H = W.hist, sfx = S.code.length === 6 ? 'M' : 'W';
     // 價位：本盤驗證＋同類集中區歷史表現
@@ -1039,6 +1040,7 @@
     document.addEventListener('pointerdown', () => { if (!audio || audio.state !== 'running') unlock(); });
     $('#toast').onclick = () => { $('#toast').hidden = true; if (S.tab !== 'chart') document.querySelector('#tabs button[data-tab="chart"]').click(); W.side('events'); };
     paintSound(); loadPb(); setInterval(loadPb, 10000);
+    Handoff.load(); setInterval(() => { if (!document.hidden) Handoff.load(); }, 30000);
     loadHist(); loadQ60(); setTimeout(() => Terrain.load(), 1500);
     const every = (fn, ms) => setInterval(() => { if (!document.hidden) fn(); }, ms);
     every(() => { if (S.tab === 'review') loadReview(); }, 30000);

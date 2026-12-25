@@ -78,7 +78,7 @@ window.Terrain = (function () {
     const list = a => a.length ? a.map(x => `<span><b>${fmt(x[0])}</b> ${sgn(x[1])}</span>`).join('') : '<span>沒有明顯變化</span>';
     const block = n => { const m = J.move[n]; return !m ? '' : `<div class="mv"><h5>近 ${n} 日<small>${md(m.from)} → ${md(J.asof)}</small></h5>` +
       [['Call 增加', 'cc', m.c_up], ['Call 減少', 'cc', m.c_dn], ['Put 增加', 'cp', m.p_up], ['Put 減少', 'cp', m.p_dn]].map(r => `<div class="mvr"><span class="${r[1]}">${r[0]}</span><div>${list(r[2])}</div></div>`).join('') + '</div>'; };
-    el.innerHTML = `<h4>部位往哪裡搬<small>${J.code === 'all' ? '全部合約合計' : J.code}・口</small></h4>${block(1)}${block(5)}` +
+    el.innerHTML = `<h4>部位往哪裡搬<small>${J.code === 'all' ? '全部合約合計' : J.code}・口</small>${Ev.tag('build')}</h4>${block(1)}${block(5)}` +
       `<button class="btn ghost" type="button" id="mvShow">${WS.opt.terrain ? '關閉' : '在圖上顯示'}地形圖</button>` +
       `<p>已扣掉到期結算的合約，減少代表淨平倉。看不出是買方還是賣方；過去增倉最多的履約價，碰到後反彈 41%，同距離的普通履約價 43%，沒有比較會擋。</p>`;
   }

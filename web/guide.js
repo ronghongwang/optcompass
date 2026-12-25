@@ -33,7 +33,7 @@
     touchp: [/觸及機率/, '觸及機率', '從現在到本交易日收盤，價格碰到某個價位的機率。', '30% 的意思是：過去類似的時刻、類似的波動，大約 10 次有 3 次碰得到。可以用來檢查停損是不是放在一般波動就會掃到的地方。', '只估幅度，不判斷漲跌方向；重大事件當天可能明顯低估。'],
     pain: [/最大痛點|痛點/, '最大痛點（Max Pain）', '如果在這個價位結算，所有買方合計賺最少、賣方賠最少。', '賣方多半是大戶，所以有「結算前價格會被拉向痛點」的說法。離結算越近、現價離痛點越遠，才越值得注意。', '這只是一種傾向，實際準不準請看「完整驗證統計」的回測數字。', 'pain'],
     sd: [/預期波動|σ/, '預期波動（±1σ）', '用選擇權價格反推：市場認為到結算前，價格大概會在這個範圍內。', '約有 68% 的機率落在 ±1σ 之內。範圍越寬＝市場越緊張；價格跑到範圍外＝出現超出預期的行情。', '它只告訴你「幅度」，不告訴你「方向」。', 'sd'],
-    pcr: [/P\/C|Put\/Call/, 'P/C 未平倉比', 'Put 未平倉 ÷ Call 未平倉。', '台灣慣例：大於 100% 代表下方 Put 賣方多（敢在下面收租）→ 偏多；小於 100% → 偏空。', '單看一天意義不大，看它連續幾天往哪邊走。'],
+    pcr: [/P\/C|Put\/Call/, 'P/C 未平倉比', 'Put 未平倉 ÷ Call 未平倉。', '市場慣例把大於 100% 解讀成偏多、小於 100% 解讀成偏空，但近五年檢驗中，它不能預測隔天漲跌。', '單看一天意義不大，看它連續幾天往哪邊走。'],
     dte: [/距結算/, '距結算', '這份合約還有多久到期。', '越接近結算，權利金掉得越快。週選每週三、週五結算，月選是每月第三個週三；遇休市順延到下一個交易日。'],
     netbuy: [/淨主動買|主動買賣|多空力道/, '淨主動買（推估）', '主動用較高價買進的口數 − 主動用較低價賣出的口數。', '正值＝買方比較急；負值＝賣方比較急。Call 淨主動買偏多、Put 淨主動買偏空。', '交易所不公布內外盤，這是用成交價變化推估的近似值。'],
     premium: [/權利金/, '權利金', '買賣選擇權的價格（點），1 點＝50 元。', '買方付權利金、賭大行情；賣方收權利金、賭價格到不了。權利金上漲對買方有利。'],
@@ -59,7 +59,7 @@
   const PAGE = {
     chart: { q: '今天還可能走多遠？', steps: ['右側色帶是觸及機率：顏色越深，價格在收盤前越可能碰到那裡。70%、50%、30%、10% 的位置有虛線標示。', '滑鼠移到圖上任何價位，左上角會顯示碰到那裡的機率。', '紅綠橫線是選擇權部位集中的履約價，只代表部位多，不代表會擋住價格。'],
       legend: [['var(--brand)', 'dashed', '觸及機率：收盤前碰到的機會'], ['var(--call)', 'solid', 'Call 集中區：價外 Call 最多'], ['var(--put)', 'solid', 'Put 集中區：價外 Put 最多'], ['var(--accent)', 'dashed', '最大痛點：賣方賠付最少的結算價'], ['var(--blue)', 'dotted', '±1σ：到結算日的預期波動']] },
-    inst: { q: '大戶（外資、自營商）站在哪一邊？', steps: ['最上面的燈號把每一種大戶動作翻成「偏多／偏空」。', '「外資調整 vs 隔日行情」圖：長條是外資當天加減碼，顏色深的代表隔天行情真的照那個方向走。', '下方表格：買 Call、賣 Put 是看漲；賣 Call、買 Put 是看跌，「偏多淨額」把四種加總成一個數字。'] },
+    inst: { q: '大戶（外資、自營商）站在哪一邊？', steps: ['最上面整理每一種大戶部位往多方或空方調整；這是已發生的動作，不能預測隔天漲跌。', '「外資調整 vs 隔日行情」圖：長條是外資當天加減碼，顏色深的代表隔天行情真的照那個方向走。', '下方表格：買 Call、賣 Put 是看漲；賣 Call、買 Put 是看跌，「偏多淨額」把四種加總成一個數字。'] },
     verify: { q: '選擇權籌碼到底準不準？', steps: ['每張卡片是一個問題，大數字是過去實際的命中率。', '橫條上的直線是「對照組」（隨便猜也能拿到的成績），藍色超過直線越多才越有參考價值。', '下面的圖把集中區區間疊在行情上，橘點就是區間失準的日子。'] },
     review: { q: '這週的紀錄完不完整？和回測像不像？', steps: ['先看「連續完整天數」：要連續 20 個交易日，前向紀錄才夠用。', '「每日紀錄」看哪一天漏了 K 棒，通常是電腦睡眠或程式沒開。', '「前向與回測對照」每組未滿 30 筆前只看有沒有異常，不要拿來判斷劇本好壞。'] },
     chips: { q: '資金都押在哪些價位？', steps: ['中間是履約價，右邊紅條是 Call、左邊綠條是 Put，越長未平倉越多。', '切到「增減」看今天新加了哪裡：這裡看不出是買方還是賣方。', '橘色橫線是現價；這裡看的是部位分佈，不是支撐壓力。'] },
@@ -98,7 +98,7 @@
   }
 
   /* ---------- 大戶動向 ---------- */
-  const BIAS = { 1: ['偏多', 'bull'], 0: ['中性', 'neu'], '-1': ['偏空', 'bear'] };
+  const BIAS = { 1: ['往多方', 'bull'], 0: ['中性', 'neu'], '-1': ['往空方', 'bear'] };
   const light = b => `<span class="lt ${BIAS[b][1]}">${BIAS[b][0]}</span>`;
   function whale() {
     const out = [], e = S.eod, f = e.inst_fut.filter(d => d.foreign != null);
@@ -127,7 +127,7 @@
     }
     const score = out.reduce((t, v) => t + v.b, 0), bull = out.filter(v => v.b > 0).length, bear = out.filter(v => v.b < 0).length;
     const tone = score >= 2 ? 1 : score <= -2 ? -1 : 0;
-    return { items: out, score, bull, bear, b: tone, label: tone > 0 ? '大戶偏多' : tone < 0 ? '大戶偏空' : bull && bear ? '大戶多空分歧' : '大戶沒有明顯動作' };
+    return { items: out, score, bull, bear, b: tone, label: tone > 0 ? '較多項往多方調整' : tone < 0 ? '較多項往空方調整' : bull && bear ? '兩邊都有調整' : '沒有明顯調整' };
   }
 
   /* ---------- 成績單 ---------- */
@@ -220,7 +220,7 @@
       if (i % step === 0) h += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${md(d.date)}</text>`;
       const y = Math.min(YB(d.dff), mid), hh = Math.abs(YB(d.dff) - mid), nx = D[i + 1];
       h += `<rect x="${m.l + i * bw + bw * .15}" y="${y}" width="${bw * .7}" height="${Math.max(hh, 1)}" rx="1.5" fill="${d.dff >= 0 ? 'var(--up)' : 'var(--down)'}" opacity="${d.ffhit === true ? 1 : d.ffhit === false ? .28 : .6}">` +
-        `<title>${md(d.date)} 外資${d.dff >= 0 ? '偏多' : '偏空'}調整 ${sgn(d.dff)} 口\n${nx ? `隔天期貨 ${sgn(nx.c - d.c)} 點 → ${d.ffhit ? '方向相同' : '方向相反'}` : '隔天尚未收盤'}</title></rect>`;
+        `<title>${md(d.date)} 外資往${d.dff >= 0 ? '多方' : '空方'}調整 ${sgn(d.dff)} 口\n${nx ? `隔天期貨 ${sgn(nx.c - d.c)} 點 → ${d.ffhit ? '方向相同' : '方向相反'}` : '隔天尚未收盤'}</title></rect>`;
     });
     h += `<path d="${D.map((d, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + YC(d.c).toFixed(1)).join('')}" fill="none" stroke="var(--text)" stroke-width="2" stroke-linejoin="round"/>`;
     el.innerHTML = h + '</svg>';
@@ -232,7 +232,7 @@
 
   /* ---------- 預測力驗證頁 ---------- */
   G.score = () => {
-    load();
+    load(); Ev.renderAll();
     const el = $('#score'); if (!el) return;
     if (!G.data || !G.data.ready) { el.innerHTML = `<div class="card">${waiting()}</div>`; return; }
     const d = G.data;
@@ -251,13 +251,13 @@
     load();
     const el = $('#whale'); if (!el) return;
     const w = whale(), n = w.items.length || 1, f = metric('foreign'), fb = metric('foreign_big');
-    el.innerHTML = `<div class="card"><h2>大戶多空燈號<small>把法人與籌碼的最新動作翻成白話・資料日 ${S.eod.asof}</small></h2>` +
-      `<div class="thermo"><b class="${BIAS[w.b][1]}">${w.label}</b><span class="tbar"><i class="bear" style="width:${w.bear / n * 100}%"></i><i class="neu" style="width:${(n - w.bull - w.bear) / n * 100}%"></i><i class="bull" style="width:${w.bull / n * 100}%"></i></span>` +
-      `<small>${w.bear} 偏空・${n - w.bull - w.bear} 中性・${w.bull} 偏多</small></div>` +
+    el.innerHTML = `<div class="card"><h2>大戶部位調整方向<small>把法人與籌碼的最新動作翻成白話・資料日 ${S.eod.asof}</small> ${Ev.tag('fchg')}</h2>` +
+      `<div class="thermo"><b>${w.label}</b><span class="tbar"><i class="bear" style="width:${w.bear / n * 100}%"></i><i class="neu" style="width:${(n - w.bull - w.bear) / n * 100}%"></i><i class="bull" style="width:${w.bull / n * 100}%"></i></span>` +
+      `<small>${w.bear} 項往空方・${n - w.bull - w.bear} 項中性・${w.bull} 項往多方</small></div>` +
       `<table class="wt"><tbody>${w.items.map(v => `<tr><td>${light(v.b)}</td><td><b>${v.n}</b></td><td>${v.t}${v.k ? acc(v.k) : ''}</td></tr>`).join('')}</tbody></table>` +
-      `<p class="note">燈號只代表「大戶往哪邊調整部位」，不等於行情一定往那邊走；每個訊號過去準不準，請對照下圖與「完整驗證統計」。</p></div>` +
+      `<p class="note">這裡只代表「大戶往哪邊調整部位」，不能用來預測隔天漲跌；每個訊號過去準不準，請對照下圖與「完整驗證統計」。</p></div>` +
       `<div class="card"><h2>外資調整 vs 隔日行情<small>上：台指期收盤　下：外資期貨單日加減碼（口）</small></h2><div id="whaleChart" class="chart"></div>` +
-      `<div class="legend"><span><i style="background:var(--up)"></i>偏多調整</span><span><i style="background:var(--down)"></i>偏空調整</span><span><i style="background:var(--muted)"></i>顏色深＝隔天方向相同；顏色淡＝隔天方向相反</span></div>` +
+      `<div class="legend"><span><i style="background:var(--up)"></i>往多方調整</span><span><i style="background:var(--down)"></i>往空方調整</span><span><i style="background:var(--muted)"></i>顏色深＝隔天方向相同；顏色淡＝隔天方向相反</span></div>` +
       (f && f.rate != null ? `<p class="note">回測 ${f.n} 個交易日：照外資單日調整方向猜隔天漲跌，命中 <b>${pc(f.rate)}</b>（對照組 ${pc(f.base)}）${badge(f)}` +
         (fb && fb.rate != null ? `；只看大動作的 ${fb.n} 天，命中 <b>${pc(fb.rate)}</b>${badge(fb)}` : '') + `。</p>` : waiting()) + `</div>`;
     if (G.data && G.data.days.length) whaleChart($('#whaleChart'), G.data.days); else $('#whaleChart').innerHTML = waiting();
@@ -282,8 +282,10 @@
     document.addEventListener('click', e => {
       const hp = e.target.closest('[data-help]'), go = e.target.closest('[data-go]'), pg = e.target.closest('[data-guide]');
       if (hp) { e.preventDefault(); e.stopPropagation(); return anchor === hp ? closePop() : openPop(helpHtml(hp.dataset.help), hp); }
+      const ev = e.target.closest('[data-ev]');
+      if (ev) { e.preventDefault(); e.stopPropagation(); return anchor === ev ? closePop() : openPop(Ev.html(ev.dataset.ev), ev); }
       if (pg) return openPop(`<h4>怎麼看${pg.dataset.title || '這一頁'}</h4>${guideHtml(pg.dataset.guide)}`, pg, true);
-      if (go) { const b = document.querySelector(`#tabs button[data-tab="${go.dataset.go}"]`); if (b) { b.click(); scrollTo({ top: 0 }); } else if (window.WS) WS.side(go.dataset.go); return; }
+      if (go) { const b = document.querySelector(`#tabs button[data-tab="${go.dataset.go}"]`); if (b) { closePop(); b.click(); scrollTo({ top: 0 }); } else if (window.WS) WS.side(go.dataset.go); return; }
       if (pop && !pop.hidden && (!e.target.closest('#hpop') || e.target.closest('.hp-x'))) closePop();
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });

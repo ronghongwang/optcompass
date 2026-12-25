@@ -2,13 +2,13 @@
    - 介面檔案：先連網路（4 秒內沒回應就用快取），確保改版後馬上生效，離線也能開
    - 盤後資料 API：連不上時回傳上次成功的結果
    - 即時報價 API：一律走網路，不快取 */
-const CACHE = 'optcompass-v9';
+const CACHE = 'optcompass-v10';
 const SHELL = [
   './', 'style.css', 'workspace.css', 'guide.css', 'pwa.css',
-  'vendor/lightweight-charts.standalone.production.js', 'app.js', 'guide.js', 'stop.js', 'terrain.js', 'workspace.js', 'pwa.js',
+  'vendor/lightweight-charts.standalone.production.js', 'app.js', 'guide.js', 'evidence.js', 'handoff.js', 'stop.js', 'terrain.js', 'workspace.js', 'pwa.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
-const API_FALLBACK = ['/api/eod', '/api/insight', '/api/history', '/api/terrain', '/api/kline', '/api/qfr', '/api/review'];
+const API_FALLBACK = ['/api/eod', '/api/insight', '/api/history', '/api/terrain', '/api/handoff', '/api/kline', '/api/qfr', '/api/review'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

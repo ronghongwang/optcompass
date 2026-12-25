@@ -152,6 +152,7 @@
         <button class="ws-grip" id="wsGrip" type="button" aria-label="放大或縮小面板"></button>
         <div class="ws-detail">
           <div class="ws-pane" data-s="levels">
+            <details id="wsHand" class="ws-now ws-space ws-hand"><summary>盤前交接</summary><div id="haBody"></div></details>
             <div id="wsSpace" class="ws-now ws-space"></div>
             <div id="wsStop" class="ws-now ws-space ws-stop"></div>
             <div id="wsBrief" class="ws-brief"></div>
@@ -161,7 +162,7 @@
             <ul id="insights" class="insights"></ul>
             <h4 class="ws-h">合約清單 <small>點選切換</small></h4>
             <div id="wsWatch"></div>
-            <h4 class="ws-h">圖上的籌碼價位 <small>由上而下</small></h4>
+            <h4 class="ws-h">圖上的籌碼價位 <small>由上而下</small> <span data-evs="wall:集中區"></span><span data-evs="pain:痛點"></span><span data-evs="sd:±1σ"></span></h4>
             <div id="kLevels" class="klevels"></div>
             <div id="wsUser" class="ws-user"></div>
             <button id="kPine" class="btn ghost" title="複製後貼到 TradingView 的 Pine 編輯器，即可在自己的 TradingView 圖表（如 TAIFEX:TXF1!）畫出相同價位">複製 Pine Script</button>
@@ -211,7 +212,7 @@
             <div id="inst">
     <div id="whale"></div>
     <div class="card">
-      <h2>外資台指期淨未平倉 <small>口數・近 30 個交易日・折線為期貨收盤</small></h2>
+      <h2>外資台指期淨未平倉 <small>口數・近 30 個交易日・折線為期貨收盤</small> <span data-evs="flevel:水位"></span><span data-evs="fchg:單日增減"></span></h2>
       <div id="instFutChart" class="chart"></div>
     </div>
     <div class="grid2">
@@ -219,7 +220,7 @@
       <div class="card"><h2>自營商選擇權部位 <small>未平倉契約金額（百萬元）</small></h2><div id="instDealer"></div></div>
     </div>
     <div class="card">
-      <h2>全市場 Put/Call 未平倉比 <small>&gt;100% 偏多、&lt;100% 偏空（台灣慣例）</small></h2>
+      <h2>全市場 Put/Call 未平倉比 <small>市場慣例以 100% 為多空分界，但不能預測隔天漲跌</small> <span data-evs="pcr"></span></h2>
       <div id="pcChart" class="chart short"></div>
     </div>
   
@@ -259,6 +260,7 @@
   </section>
 
   <section id="verify" class="tab" hidden>
+    <div id="evAll"></div>
     <div id="score"></div>
     <div class="kpis" id="vKpis"></div>
     <div class="card prose">
@@ -379,6 +381,8 @@
       <dl>
         <dt>Call 集中區 / Put 集中區</dt><dd>俗稱 Call 牆 / Put 牆。以資料日收盤價為準：Call 取收盤價以上、Put 取收盤價以下，8% 以內未平倉最多的履約價。用 2022 年起的 1 分 K 檢驗，碰到後反彈的比例（40.0%）沒有高於同樣距離的普通履約價（43.0%），所以這裡不稱為支撐或壓力。</dd>
         <dt>觸及機率</dt><dd>從現在到本交易日收盤（13:45），價格碰到某個價位的機率。由近月選擇權隱含波動率、本交易日已走幅度與剩餘時間估計，只談幅度、不判斷方向。準度見圖表右側「今日空間」卡片。</dd>
+        <dt>盤前交接</dt><dd>開盤前先看的摘要：夜盤漲跌與振幅、三大法人夜盤台指期淨買賣、今天預估還會走多少、是不是結算日、前一日盤後部位變化最大的履約價。只整理事實；歷史檢驗中，夜盤漲跌和外資夜盤買賣都無法預測日盤方向。</dd>
+        <dt>證據標籤</dt><dd>指標旁的小標籤，點開可看檢驗的問題、結果、對照組與樣本數。「已驗證」代表用沒看過的資料檢驗過仍然準；「沒有優勢」代表和對照組差不多；「待觀察」代表樣本不夠或還沒通過多重比較。完整清單在「工具 → 完整驗證統計」最上方。</dd>
         <dt>停損健檢</dt><dd>用同一個模型計算停損價在收盤前被碰到的機率，並列出碰到後當天又回到現價的歷史比例與停損出場金額（大台每點 200 元、小台 50 元、微台 10 元，不含手續費、交易稅與滑價）。輸入的部位只存在這台裝置，不會傳到伺服器。</dd>
         <dt>籌碼地形圖</dt><dd>每天盤後各履約價的未平倉，從當天 15:00 起畫在 K 線背後。每一格上半是 Call、下半是 Put；「每日增減」的實心代表增加、虛線框代表減少。已扣掉到期結算的合約。只描述部位位置，不代表支撐、壓力或漲跌方向。</dd>
         <dt>最大痛點（Max Pain）</dt><dd>讓所有買方合計獲利最少（賣方賠付最少）的結算價，以各履約價未平倉逐點計算。</dd>
@@ -436,6 +440,8 @@
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 <script src="guide.js"></script>
+<script src="evidence.js"></script>
+<script src="handoff.js"></script>
 <script src="stop.js"></script>
 <script src="terrain.js"></script>
 <script src="workspace.js"></script>

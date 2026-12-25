@@ -65,7 +65,7 @@ window.Stop = (function () {
   function form() {
     const f = $('#wsStop'); if (!f || f.dataset.ok) return !!f;
     f.dataset.ok = 1;
-    f.innerHTML = `<h4>停損健檢<small>算到本交易日 13:45 收盤</small></h4><div class="st-form">` +
+    f.innerHTML = `<h4>停損健檢<small>算到本交易日 13:45 收盤</small>${Ev.tag('wash')}</h4><div class="st-form">` +
       `<div class="seg" data-f="side" role="group" aria-label="方向"><button data-v="1">多單</button><button data-v="-1">空單</button></div>` +
       `<div class="seg" data-f="prod" role="group" aria-label="商品">${Object.keys(MULT).map(k => `<button data-v="${k}" title="每點 ${MULT[k][1]} 元">${MULT[k][0]}</button>`).join('')}</div>` +
       `<label>進場價<input data-i="entry" inputmode="decimal" placeholder="空白＝現價"></label><label>停損價<input data-i="stop" inputmode="decimal" placeholder="例如 37,700"></label>` +

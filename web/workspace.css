@@ -310,3 +310,14 @@ body.ws-on footer { display: none; }
 .ws-ter { border-color: var(--line); margin-left: 4px; }
 @media (max-width: 900px) { .st-form input { font-size: 16px; } .ws-ter { margin-left: 0; } }
 @media (max-width: 480px) { .ws-bar .seg button { font-size: 13px; letter-spacing: -.2px; } .ws-bar #kTf { flex: 1.25; } .ws-bar #wsPreset { flex: 1; } .ws-bar #kTf button { flex: 1 1 auto; } }
+
+/* 盤前交接、證據標籤 */
+.ws-hand > summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 2px 0 6px; } .ws-hand > summary small { margin-left: 6px; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.ws-hand .vrow { align-items: flex-start; } .ws-hand .vrow > b { flex: none; text-align: right; white-space: nowrap; } .ws-hand p { margin: 8px 0 4px; }
+.ev { display: inline-block; position: relative; margin-left: 6px; padding: 0 7px; border: 0; border-radius: 4px; font: 600 11px/18px inherit; font-family: inherit; font-size: 11px; line-height: 18px; white-space: nowrap; vertical-align: 1px; cursor: pointer; }
+.ev::after { content: ""; position: absolute; inset: -8px -2px; }
+.ev.ok { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); } .ev.no { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); } .ev.wait { background: var(--line); color: var(--muted); }
+.ev:focus-visible { outline: 2px solid var(--brand); } .bf-row .ev { margin: 4px 0 2px; }
+.ev-dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; font-size: 12.5px; } .ev-dl dt { color: var(--muted); } .ev-dl dd { margin: 0; }
+.ev-tab { width: 100%; border-collapse: collapse; font-size: 13px; } .ev-tab th, .ev-tab td { padding: 9px 10px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; } .ev-tab th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.ev-tab td:first-child { font-weight: 600; white-space: nowrap; } .ev-tab td:nth-child(2) { min-width: 200px; } .ev-tab td small { display: block; color: var(--muted); } .ev-tab .ev { margin: 0; }

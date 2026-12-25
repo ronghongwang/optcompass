@@ -1005,6 +1005,70 @@ def build_space():
                 model={k: md[k] for k in ("from", "to", "days", "test_from", "test_days", "calibration", "error", "cover", "wash")})
 
 
+# ---------- 盤前交接卡：夜盤走勢、法人夜盤買賣、今天是否結算 ----------
+def night_summary(eod, bars, tick, n, start):
+    """交易日 n 的夜盤開高低收與漲跌。start：夜盤開始的牆上時間。還沒有成交時回傳 None。"""
+    t0 = wall_ts(start)
+    t1, prev = t0 + space.NIGHT_END * 60, start.date()
+    b = [x for x in bars if t0 <= x[0] <= t1]
+    o, h, l, c, at = (b[0][1], [x[2] for x in b], [x[3] for x in b], b[-1][4], b[-1][0] + 60) if b else (None, [], [], None, 0)
+    day = eod.get("night")
+    if day and day["date"] == str(n):                 # 整盤的正式數字，分 K 缺漏時也以它為準
+        o, h, l, c, at = day["o"], h + [day["h"]], l + [day["l"]], day["c"], t1
+    elif tick and tick["last"] and t0 <= tick["t"] <= t1:
+        o, h, l = o or tick.get("open") or None, h + [tick["high"], tick["last"]], l + [x for x in (tick["low"], tick["last"]) if x]
+        if tick["t"] >= at - 60:
+            c, at = tick["last"], tick["t"]
+    if c is None:
+        return None
+    # 月結算日的夜盤已換到下個月合約，和前一日收盤不是同一個合約，改和夜盤開盤價比
+    rolled = market.expiry(f"{prev:%Y%m}") == prev
+    base = o if rolled else next((f["c"] for f in reversed(eod["fut"]) if f["date"] <= str(prev)), None)
+    return {"o": o, "h": max(h), "l": min(l), "c": c, "t": min(at, t1), "base": base, "rolled": rolled, "done": at >= t1 - 120}
+
+
+def night_inst():
+    """三大法人夜盤台指期淨買賣（口），由舊到新；日期是所屬交易日。"""
+    start = str(now_tpe().date() - dt.timedelta(days=100))
+    out = {}
+    for r in finmind("TaiwanFuturesInstitutionalInvestorsAfterHours", "TX", start):
+        who = {"外資": "foreign", "投信": "trust", "自營商": "dealer"}.get(r["institutional_investors"][:3].rstrip("及"))
+        if who:
+            out.setdefault(r["date"], {"date": r["date"]})[who] = r["long_deal_volume"] - r["short_deal_volume"]
+    return [out[d] for d in sorted(out)]
+
+
+def handoff_calc(eod, bars, tick, inst, move, t):
+    n, m, start = space.clock(t)
+    night, x = night_summary(eod, bars, tick, n, start), space_inputs(eod, bars, tick, t)
+    if night and x["iv"]:                             # 夜盤振幅和歷史夜盤比，先除以隱含波動，避免高波動時期每天都算「大」
+        qs = min(space.model()["points"], key=lambda p: abs(p["m"] - space.NIGHT_END))["so"]
+        z = (night["h"] - night["l"]) / night["c"] / (x["iv"] / 252 ** .5)
+        night["pct"] = sum(z > v for v in qs) * 10 + 5 if night["done"] else None
+    exps = sorted((c["expiry"], c["code"]) for c in eod["contracts"] if c["expiry"] >= str(n))
+    last = inst[-1] if inst else None
+    if last and last.get("foreign") is not None:
+        a = [abs(r["foreign"]) for r in inst[-61:-1] if r.get("foreign") is not None]
+        last = dict(last, rank=round(sum(abs(last["foreign"]) > v for v in a) / len(a), 2) if len(a) >= 20 else None, days=len(a))
+    return {"tdate": str(n), "m": m, "gap": x["gap"], "night": night, "inst": last, "expiring": [c for e, c in exps if e == str(n)],
+            "next": next(({"date": e, "code": c} for e, c in exps if e > str(n)), None), "move": move, "asof": eod["asof"]}
+
+
+def build_handoff():
+    bars = cached("kline", 20, build_kline)["bars"]
+    try:
+        tick = cached("tick", 2, fetch_tick)
+    except Exception:
+        tick = None
+    err = None
+    try:
+        inst = cached("night_inst", 600, night_inst)
+    except Exception as e:                            # 法人資料拿不到時，其他項目照常顯示
+        inst, err = [], str(e)
+    move = cached(("terrain", "all"), 120, lambda: analytics.terrain("all"))["move"].get(1)
+    return dict(handoff_calc(get_eod(), bars, tick, inst, move, now_tpe().replace(tzinfo=None)), inst_err=err, mkt=market_now())
+
+
 # ---------- QFR 趨勢偵測（核心計算在 qfr.py，這裡只準備 K 線並輸出公開狀態） ----------
 QFR_TFS = {"1": 20, "5": 45, "15": 100, "60": 400}  # 60 分的趨勢基準收斂慢，歷史太短會讓關鍵高低點因起算日而不同。各週期取用的日曆天數（超過 11 天的部分只讀已存檔的分 K）
 
@@ -1127,6 +1191,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(cached("space", 10, build_space))
             if u.path == "/api/history":
                 return self.send_json(cached("history", 15, analytics.history))
+            if u.path == "/api/handoff":
+                return self.send_json(cached("handoff", 20, build_handoff))
             if u.path == "/api/terrain":
                 code = qs.get("contract", ["all"])[0]
                 if not code.isalnum():
