@@ -706,7 +706,7 @@ async function copyPine() {
 }
 
 /* ---------- 單一履約價：權利金、主動買賣力道、未平倉逐日 ---------- */
-const ST = { chart: null, s: {}, key: '', data: null, err: '', busy: false, tf: 5, k: null, code: null, dirty: false, reset: false };
+const ST = { chart: null, s: {}, key: '', data: null, err: '', busy: false, tf: 5, k: null, code: null, dirty: false, reset: false, fills: 0 };
 // 期交所交易日：15:00 夜盤開盤起算到隔日 13:45；週五與休市前的夜盤併入下一個交易日
 const tradeDay = ts => { let d = Math.floor((ts + 9 * 3600) / 86400); while (isOff(d)) d++; return d; };
 
@@ -769,16 +769,19 @@ function initStrikeChart() {
   return true;
 }
 
-async function loadStrike() {
+async function loadStrike(fill = false) {
   if (ST.busy || document.hidden || S.tab !== 'strike' || !S.eod || !ST.k) return;
   ST.busy = true; const key = S.code + '|' + ST.k;
   try {
-    const j = await (await fetch(`/api/strike?contract=${S.code}&k=${ST.k}`)).json();
+    const j = await (await fetch(`/api/strike?contract=${S.code}&k=${ST.k}${fill ? '&fill=1' : ''}`)).json();
     if (j.error) throw new Error(j.error);
-    if (key === S.code + '|' + ST.k) { ST.reset = ST.key !== key; ST.key = key; ST.data = j; ST.err = ''; ST.dirty = true; }
+    if (key === S.code + '|' + ST.k) { ST.reset = ST.key !== key || !!(ST.data && ST.data.pending); if (ST.key !== key || !j.pending) ST.fills = 0; ST.key = key; ST.data = j; ST.err = ''; ST.dirty = true; }
   } catch (e) { if (key === S.code + '|' + ST.k && ST.key !== key) ST.err = e.message; }
   finally { ST.busy = false; }
-  if (S.code + '|' + ST.k !== ST.key && !ST.err) loadStrike(); else render();
+  if (S.code + '|' + ST.k !== ST.key && !ST.err) return loadStrike();
+  render();
+  // 還有日子沒下載：先顯示已有的，再一次補一天；連續 8 次補不完就停，換履約價再試
+  if (ST.key === key && ST.data.pending && ST.fills++ < 8) loadStrike(true);
 }
 
 function renderStrike(m) {
@@ -797,7 +800,7 @@ function renderStrike(m) {
     `<span>上格＝權利金（點）</span><span>下格＝當日累計淨主動買（口，主動買 − 主動賣）</span>`;
   if (ST.key !== want) {
     $('#sAsof').textContent = `${S.code}｜${fmt(ST.k)}`;
-    $('#sKpis').innerHTML = `<p class="note">${ST.err ? '載入失敗：' + ST.err : '載入逐筆成交中…（首次需彙總近 5 日資料，約 30 秒）'}</p>`;
+    $('#sKpis').innerHTML = `<p class="note">${ST.err ? '載入失敗：' + ST.err : '載入逐筆成交中…'}</p>`;
     if (!ST.err) loadStrike();
     return;
   }
@@ -818,7 +821,7 @@ function renderStrike(m) {
   };
   $('#sKpis').innerHTML = side('Call', strikeDay(C), 'cc') + side('Put', strikeDay(P), 'cp') +
     (row ? kpi('未平倉（盤後）', `C ${fmt(row.coi)} / P ${fmt(row.poi)}`, `增減 C <span class="${cls(row.cdoi)}">${sgn(row.cdoi)}</span> / P <span class="${cls(row.pdoi)}">${sgn(row.pdoi)}</span>`) : '');
-  $('#sAsof').textContent = `${S.code}｜${fmt(ST.k)} · 更新 ${j.ts.slice(11, 19)}`;
+  $('#sAsof').textContent = `${S.code}｜${fmt(ST.k)} · 更新 ${j.ts.slice(11, 19)}${j.pending ? `・近 5 日還有 ${j.pending} 天補載中` : ''}`;
   $('#sNote').textContent = (C.length || P.length ? '' : '這個履約價近 5 日沒有成交紀錄。') +
     `權利金上漲對買方有利、下跌對賣方有利。主動買／主動賣是以成交價較前一筆上漲或下跌推估（交易所不公布內外盤），屬近似值；累計值於每個交易日（夜盤 15:00 起）歸零。` +
     (j.live_from ? `${hm(j.live_from)} 之後為期交所 1 分 K 推估的當盤資料。` : '') + (j.tick ? '' : '尚未設定歷史資料來源，僅能顯示當盤。');
@@ -941,7 +944,7 @@ document.addEventListener('DOMContentLoaded', () => {
   every(() => { if (K.count && S.tab === 'chart') K.count.tick(); }, 250);
   every(loadKline, 30000);
   every(loadSpace, 20000);
-  every(loadStrike, 20000);
+  every(() => loadStrike(), 20000);
   every(pollLive, 15000);
   setInterval(() => loadEod(false), 10 * 60 * 1000);
 });

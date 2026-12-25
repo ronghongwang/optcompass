@@ -7,9 +7,23 @@ import datetime as dt
 import os
 import shutil
 import sqlite3
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA, SEED = os.path.join(ROOT, "data"), os.path.join(ROOT, "seed")
+DATA, SEED = os.environ.get("DATA_DIR") or os.path.join(ROOT, "data"), os.path.join(ROOT, "seed")
+
+
+def fill_flow():
+    """補齊近 5 日的選擇權逐筆，只寫進 seed/；線上第一次打開履約價明細才不用等下載。"""
+    os.environ["DATA_DIR"] = SEED
+    sys.path.insert(0, ROOT)
+    import server
+    today = server.now_tpe().date()
+    for i in range(1, 6):
+        d = today - dt.timedelta(days=i)
+        if server.flow_day(d, "", "", False) is None:
+            server.flow_day(d, "", "")
+            print(f"補逐筆成交 {d}：{'完成' if os.path.exists(os.path.join(SEED, 'flow', str(d), '_done')) else '尚無資料'}")
 
 
 def main():
@@ -31,6 +45,7 @@ def main():
     dst.execute("vacuum")
     dst.close()
     src.close()
+    fill_flow()
     size = sum(os.path.getsize(os.path.join(p, f)) for p, _, fs in os.walk(SEED) for f in fs)
     print(f"seed/ 完成：{size / 1e6:.0f} MB（{at}）")
 

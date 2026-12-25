@@ -830,8 +830,10 @@ def agg_ticks(rows):
     return out
 
 
-def flow_day(d, code, key):
-    """某日曆日、某合約某履約價（如 40250C）的逐筆彙總分 K。整日算完後依合約分檔存放，之後只讀檔。"""
+def flow_day(d, code, key, fetch=True):
+    """某日曆日、某合約某履約價（如 40250C）的逐筆彙總分 K。整日算完後依合約分檔存放，之後只讀檔。
+
+    fetch=False：只讀手邊已有的，需要下載（每天約 10 秒）時回傳 None。"""
     dirp = os.path.join(FLOW_DIR, str(d))
 
     def from_disk():
@@ -846,18 +848,22 @@ def flow_day(d, code, key):
         return from_disk()
     if d.weekday() == 6 or not os.environ.get("FINMIND_TOKEN"):
         return []
+    if not fetch:
+        hit = _flow_mem.get(d)
+        return hit[1].get(code, {}).get(key, []) if hit and time.time() - hit[0] < 600 else None
     with _flow_lock:  # 一次只彙總一天，避免同時載入多日逐筆吃光記憶體
         if os.path.exists(done):
             return from_disk()
         hit = _flow_mem.get(d)
         if hit and time.time() - hit[0] < 600:
             return hit[1].get(code, {}).get(key, [])
+        ok = True
         try:
             agg = agg_ticks(finmind("TaiwanOptionTick", "TXO", str(d)))
         except Exception:
-            agg = {}
+            agg, ok = {}, False
         age = (now_tpe().date() - d).days
-        if (agg and age >= 1) or age >= 3:
+        if (agg and age >= 1) or (ok and age >= 3):  # 下載失敗不能當成「當天沒有成交」存檔
             os.makedirs(dirp, exist_ok=True)
             for c, ser in agg.items():
                 with open(os.path.join(dirp, c + ".json"), "w", encoding="utf-8") as fh:
@@ -865,7 +871,8 @@ def flow_day(d, code, key):
             open(done, "w").close()
             _flow_mem.pop(d, None)
         else:
-            _flow_mem.clear()
+            for x in [x for x, v in _flow_mem.items() if time.time() - v[0] >= 600]:
+                del _flow_mem[x]
             _flow_mem[d] = (time.time(), agg)
         return agg.get(code, {}).get(key, [])
 
@@ -885,6 +892,11 @@ def build_oi_hist():
     """各合約各履約價的盤後未平倉逐日序列：{合約: {40250C: [[日期, 未平倉, 成交量, 結算價], …]}}"""
     start = str(now_tpe().date() - dt.timedelta(days=45))
     out = {}
+    if analytics._db:                      # 歷史庫已有同一份資料，不必重新下載 45 天
+        for d, c, k, cp, oi, vol, px in analytics.q("select date,code,k,cp,oi,vol,px from oi where date>=? order by date", (start,)):
+            out.setdefault(c, {}).setdefault(f"{int(k)}{cp}", []).append([d, oi, vol, px])
+        if out:
+            return out
     for r in finmind("TaiwanOptionDaily", "TXO", start):
         if r["trading_session"] != "position":
             continue
@@ -897,7 +909,8 @@ def build_oi_hist():
     return out
 
 
-def build_strike(code, k):
+def build_strike(code, k, fill=False):
+    """逐筆還沒下載的日子先略過，數量放在 pending；網頁再用 fill=True 一次補一天，從最近的日子補起。"""
     today = now_tpe().date()
     days = [today - dt.timedelta(days=i) for i in range(5, -1, -1)]
     try:
@@ -908,12 +921,15 @@ def build_strike(code, k):
         hist = cached("oihist", EOD_TTL, build_oi_hist).get(code, {})
     except Exception:
         hist = {}
+    missing = [d for d in days if flow_day(d, code, f"{k}C", False) is None]
+    if fill and missing:
+        flow_day(missing.pop(), code, f"{k}C")
     bars, live_from = {}, None
     for cp in "CP":
         key = f"{k}{cp}"
         ser = {}
         for d in days:
-            for b in flow_day(d, code, key):
+            for b in flow_day(d, code, key, False) or []:
                 ser[b[0]] = b
         last_tick = max(ser) if ser else 0
         sym = syms.get(key)
@@ -937,7 +953,7 @@ def build_strike(code, k):
             if live and (live_from is None or min(live) < live_from):
                 live_from = min(live)
         bars[cp] = [ser[t] for t in sorted(ser)]
-    return {"contract": code, "k": k, "bars": bars, "live_from": live_from,
+    return {"contract": code, "k": k, "bars": bars, "live_from": live_from, "pending": len(missing),
             "oi": {cp: hist.get(f"{k}{cp}", []) for cp in "CP"},
             "tick": bool(os.environ.get("FINMIND_TOKEN")), "ts": now_tpe().isoformat(timespec="seconds")}
 
@@ -1135,7 +1151,10 @@ class Handler(SimpleHTTPRequestHandler):
                 c = next((c for c in get_eod()["contracts"] if c["code"] == code), None)
                 if not c or not ks.isdigit() or int(ks) not in {int(s[0]) for s in c["strikes"]}:
                     return self.send_json({"error": "contract 或 k 參數錯誤"}, 400)
-                return self.send_json(cached(("strike", code, int(ks)), 20, lambda: build_strike(code, int(ks))))
+                key = ("strike", code, int(ks))
+                if q.get("fill", [""])[0] == "1":
+                    _live_cache[key] = (time.time(), build_strike(code, int(ks), True))
+                return self.send_json(cached(key, 20, lambda: build_strike(code, int(ks))))
         except Exception as e:
             return self.send_json({"error": str(e)}, 502)
         return super().do_GET()
