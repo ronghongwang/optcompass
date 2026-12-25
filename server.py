@@ -25,7 +25,9 @@ import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import analytics
+import market
 import qfr
+import space
 import tracker
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -109,19 +111,7 @@ def finmind(dataset, data_id, start):
 
 
 # ---------- 合約到期日 ----------
-def nth_weekday(year, month, weekday, n):
-    days = [d for d in calendar.Calendar().itermonthdates(year, month)
-            if d.month == month and d.weekday() == weekday]
-    return days[min(n, len(days)) - 1]
-
-
-def expiry_of(code):
-    """202611 → 第三個週三；202611W4 → 第四個週三；202611F3 → 第三個週五。"""
-    y, m, suf = int(code[:4]), int(code[4:6]), code[6:]
-    if not suf:
-        return nth_weekday(y, m, 2, 3)
-    wd = 2 if suf[0] == "W" else 4
-    return nth_weekday(y, m, wd, int(suf[1:]))
+expiry_of = market.expiry      # 最後結算日，遇休市順延
 
 
 def contract_label(code):
@@ -135,7 +125,7 @@ def contract_label(code):
 def build_eod():
     today = now_tpe().date()
     rows = []
-    for back in (8, 16):
+    for back in (8, 16, 24):          # 春節連假可能超過兩週才有兩個交易日
         rows = [r for r in finmind("TaiwanOptionDaily", "TXO", str(today - dt.timedelta(days=back)))
                 if r["trading_session"] == "position"]
         dates = sorted({r["date"] for r in rows})
@@ -186,9 +176,13 @@ def build_eod():
         pc_trend.append(d)
 
     start45 = str(today - dt.timedelta(days=45))
-    fut = {}
+    fut, night = {}, None
     for r in finmind("TaiwanFuturesDaily", "TX", start45):
-        if r["trading_session"] != "position" or "/" in r["contract_date"]:
+        if "/" in r["contract_date"]:
+            continue
+        if r["trading_session"] != "position":      # 夜盤整盤的開高低收，日期是所屬交易日；分 K 還沒入庫時用來補高低點
+            if r["volume"] and (night is None or (r["date"], r["volume"]) > (night["date"], night["v"])):
+                night = {"date": r["date"], "o": r["open"], "h": r["max"], "l": r["min"], "c": r["close"], "v": r["volume"]}
             continue
         b = fut.get(r["date"])
         if b is None or r["volume"] > b["v"]:
@@ -216,10 +210,43 @@ def build_eod():
     return {
         "asof": D, "prev": P, "generated": now_tpe().isoformat(timespec="seconds"),
         "contracts": out_contracts, "pc_trend": pc_trend,
-        "fut": [fut[k] for k in sorted(fut)],
+        "fut": [fut[k] for k in sorted(fut)], "night": night,
         "inst_fut": [inst_fut[k] for k in sorted(inst_fut)],
         "inst_opt": [inst_opt[k] for k in sorted(inst_opt)],
     }
+
+
+CAL_FILE, CAL_TTL = os.path.join(DATA, "trading_days.json"), 6 * 3600
+_cal = {"ts": 0.0}
+
+
+def load_calendar():
+    days = _read_json(CAL_FILE)
+    if isinstance(days, list):
+        market.update(days)
+
+
+def sync_calendar():
+    """用 FinMind 的交易日清單（含已公布的未來年度）更新休市日；失敗就沿用上次存檔或內建清單。"""
+    if time.time() - _cal["ts"] < CAL_TTL:
+        return
+    try:
+        days = sorted(r["date"] for r in finmind_get(FINMIND, {"dataset": "TaiwanStockTradingDate",
+                                                             "start_date": str(now_tpe().date() - dt.timedelta(days=400))}))
+        if market.update(days):
+            _write_json(CAL_FILE, days)
+            _cal["ts"] = time.time()
+    except Exception:
+        _cal["ts"] = time.time() - CAL_TTL + 600        # 10 分鐘後再試
+
+
+def relabel(eod):
+    """依目前的休市日曆重算各合約結算日：存檔的盤後資料可能是日曆更新之前產生的。"""
+    for c in eod["contracts"]:
+        c["expiry"], c["label"] = str(expiry_of(c["code"])), contract_label(c["code"])
+    eod["contracts"].sort(key=lambda c: (c["expiry"], c["code"]))
+    lo = str(now_tpe().date() - dt.timedelta(days=400))
+    return dict(eod, closed=sorted(str(d) for d in market.closed if str(d) >= lo))
 
 
 _eod = {"data": None, "ts": 0, "busy": False, "err": None}
@@ -228,6 +255,7 @@ EOD_FILE = os.path.join(DATA, "eod.json")
 
 
 def _refresh_eod():
+    sync_calendar()
     try:
         d = build_eod()
         with open(EOD_FILE, "w", encoding="utf-8") as f:
@@ -288,15 +316,20 @@ def num(s):
 
 
 def session_now():
-    t = now_tpe()
-    hm = t.hour * 60 + t.minute
-    if 15 * 60 <= hm or hm < 5 * 60:
-        return 1, "夜盤"
-    if 5 * 60 <= hm < 8 * 60 + 45:
-        return 1, "夜盤（已收盤）"
-    if hm < 13 * 60 + 45:
-        return 0, "日盤"
-    return 0, "日盤（已收盤）"
+    """(盤別, 說明)：0 日盤、1 夜盤。沒有交易時是最近開過的那一盤。"""
+    t = now_tpe().replace(tzinfo=None)
+    s = market.last_session(t)
+    label = "日盤" if s == "day" else "夜盤"
+    if not market.session(t):
+        label += "（已收盤）" if market.is_open(t.date()) else "（已收盤，今日休市）"
+    return (0 if s == "day" else 1), label
+
+
+def market_now():
+    """給前端的市場狀態：是否交易中、下一次開盤、目前歸屬的交易日。時間為牆上秒數。"""
+    t = now_tpe().replace(tzinfo=None)
+    return {"open": market.session(t) is not None, "holiday": not market.is_open(t.date()),
+            "next": wall_ts(market.next_start(t)), "tdate": str(market.trade_date(t))}
 
 
 def fetch_live(code, mt):
@@ -348,7 +381,7 @@ def front_month(ts):
     t = dt.datetime.fromtimestamp(ts, dt.timezone.utc)
     d = t.date() + dt.timedelta(days=int(t.hour * 60 + t.minute >= 870))
     y, m = d.year, d.month
-    if nth_weekday(y, m, 2, 3) < d:
+    if expiry_of(f"{y}{m:02d}") < d:
         y, m = (y, m + 1) if m < 12 else (y + 1, 1)
     return f"{y}{m:02d}"
 
@@ -421,11 +454,11 @@ def _write_json(f, obj):
 
 
 def _day_complete(d, bars):
-    """該日曆日的分 K 是否已收到最後一段：平日到夜盤 23:59，週六只有夜盤後半（到 05:00）。"""
+    """該日曆日的分 K 是否已收到最後一段：交易日到夜盤 23:59，休市日只有前一晚夜盤的後半（到 05:00）。"""
     if not bars:
         return False
     hm = (bars[-1][0] - calendar.timegm(d.timetuple())) // 60
-    return hm >= (270 if d.weekday() == 5 else 1410)
+    return hm >= (1410 if market.is_open(d) else 270)
 
 
 def _layer(*layers):
@@ -498,7 +531,7 @@ def kbar_day(d):
         return saved
     age = (now_tpe().date() - d).days
     bars = saved or []
-    if d.weekday() != 6 and os.environ.get("FINMIND_TOKEN"):
+    if (market.is_open(d) or market.is_open(d - dt.timedelta(days=1))) and os.environ.get("FINMIND_TOKEN"):
         fresh = _finmind_day(d, age)
         if len(fresh) >= len(bars):
             bars = fresh
@@ -536,10 +569,7 @@ def mis_bars(sym, mt, suffix=("-F", "-M")):
     ticks = mis("getChartData1M", {"SymbolID": sym + suffix[mt], "MarketType": str(mt)}).get("Ticks") or []
 
     def valid(t):
-        hm, wd = t.hour * 60 + t.minute, t.weekday()
-        if mt == 0:
-            return wd < 5 and 525 <= hm < 825
-        return (wd < 5 and hm >= 900) or (1 <= wd <= 5 and hm < 300)
+        return market.session(t) == ("night" if mt else "day")
 
     cur = now_tpe().replace(tzinfo=None) + dt.timedelta(minutes=2)
     out = {}
@@ -548,7 +578,7 @@ def mis_bars(sym, mt, suffix=("-F", "-M")):
         t = cur.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0)
         if t > cur:
             t -= dt.timedelta(days=1)
-        for _ in range(10):
+        for _ in range(20):
             if valid(t):
                 break
             t -= dt.timedelta(days=1)
@@ -831,6 +861,52 @@ def build_strike(code, k):
 
 
 
+# ---------- 今日空間：剩餘幅度與各價位觸及機率（核心計算在 space.py） ----------
+def space_inputs(eod, bars, tick, t):
+    """整理模型需要的輸入：最新價、本交易日高低點、隱含波動。t：牆上時間（datetime）。"""
+    n, m, start = space.clock(t)
+    t0, last = wall_ts(start), eod["fut"][-1]
+    asof = dt.date.fromisoformat(eod["asof"])
+    F0 = next((f["c"] for f in reversed(eod["fut"]) if f["date"] == eod["asof"]), last["c"])
+    seen = [(calendar.timegm(dt.date.fromisoformat(last["date"]).timetuple()) + 825 * 60, last["c"])]
+    today = [b for b in bars if b[0] >= t0]
+    hi, lo = [b[2] for b in today], [b[3] for b in today]
+    if bars:
+        seen.append((bars[-1][0] + 59, bars[-1][4]))
+    night = eod.get("night")
+    if night and night["date"] == str(n):
+        hi, lo = hi + [night["h"]], lo + [night["l"]]
+        seen.append((t0 + space.NIGHT_END * 60 - 60, night["c"]))
+    if tick and tick["last"]:
+        seen.append((tick["t"], tick["last"]))
+        if tick["t"] >= t0:                         # 快照的高低點屬於它所在的那一盤
+            hi, lo = hi + [tick["high"], tick["last"]], lo + [x for x in (tick["low"], tick["last"]) if x]
+    at, F = max(seen, key=lambda x: x[0])
+    chain = {c["code"]: [q for v in c["strikes"] for q in ((v[0], True, v[4], v[3]), (v[0], False, v[8], v[7]))]
+             for c in eod["contracts"]}
+    prev = n - dt.timedelta(days=1)
+    while not market.is_open(prev):
+        prev -= dt.timedelta(days=1)
+    return {"tdate": str(n), "m": m, "F": F, "t": at, "hi": max(hi) if hi else None, "lo": min(lo) if lo else None,
+            "iv": space.atm_iv(F0, asof, chain), "iv_date": eod["asof"], "iv_old": asof < prev, "gap": (n - prev).days}
+
+
+def build_space():
+    bars = cached("kline", 20, build_kline)["bars"]
+    try:
+        tick = cached("tick", 2, fetch_tick)
+    except Exception:
+        tick = None
+    x = space_inputs(get_eod(), bars, tick, now_tpe().replace(tzinfo=None))
+    if not x["iv"]:
+        raise RuntimeError("選擇權報價不足，無法估計波動")
+    # 夜盤還沒開就沒有已走幅度；用很小的下限，與估計模型時一致
+    sofar = (x["hi"] - x["lo"]) / x["F"] if x["hi"] is not None else 0
+    md = space.model()
+    return dict(x, est=space.estimate(x["m"], x["F"], x["iv"], sofar, x["gap"]), mkt=market_now(),
+                model={k: md[k] for k in ("from", "to", "days", "test_from", "test_days", "calibration", "error", "cover")})
+
+
 # ---------- QFR 趨勢偵測（核心計算在 qfr.py，這裡只準備 K 線並輸出公開狀態） ----------
 QFR_TFS = {"1": 20, "5": 45, "15": 100, "60": 400}  # 60 分的趨勢基準收斂慢，歷史太短會讓關鍵高低點因起算日而不同。各週期取用的日曆天數（超過 11 天的部分只讀已存檔的分 K）
 
@@ -936,7 +1012,7 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/healthz":
                 return self.send_json({"ok": True})
             if u.path == "/api/eod":
-                return self.send_json(get_eod())
+                return self.send_json(relabel(get_eod()))
             qs = urllib.parse.parse_qs(u.query)
             if u.path == "/api/kline":
                 before = qs.get("before", [""])[0]
@@ -949,6 +1025,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if tf != "D" and tf not in QFR_TFS:
                     return self.send_json({"error": "tf 參數錯誤"}, 400)
                 return self.send_json(cached(("qfr", tf), 15, lambda: build_qfr(tf)))
+            if u.path == "/api/space":
+                return self.send_json(cached("space", 10, build_space))
             if u.path == "/api/history":
                 return self.send_json(cached("history", 15, analytics.history))
             if u.path == "/api/insight":
@@ -963,7 +1041,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "contract 參數錯誤"}, 400)
                 return self.send_json(cached(("flow", code), 20, lambda: analytics.flow(code)))
             if u.path == "/api/tick":
-                return self.send_json(dict(cached("tick", 2, fetch_tick), now=wall_now()))
+                return self.send_json(dict(cached("tick", 2, fetch_tick), now=wall_now(), mkt=market_now()))
             if u.path == "/api/live":
                 code = qs.get("contract", [""])[0]
                 if code not in {c["code"] for c in get_eod()["contracts"]}:
@@ -984,6 +1062,9 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.path.startswith("/api/"):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+
+load_calendar()
 
 
 if __name__ == "__main__":

@@ -3,3 +3,4 @@
 !*.py
 !qfr_config.json
 !web
+!space_model.json

@@ -1,4 +1,4 @@
-"""期權羅盤 — 歷史庫、支撐壓力驗證、莊家行為事件、盤中籌碼採集
+"""期權羅盤 — 歷史庫、部位集中區驗證、莊家行為事件、盤中籌碼採集
 
 全部存在 data/hist.db（SQLite，標準函式庫）。由 server.py 啟動時呼叫 start(server 模組)。
 時間戳一律是「台北牆上時間當成 UTC」的秒數，與 K 線一致。
@@ -12,12 +12,14 @@ import sqlite3
 import threading
 import time
 
+import market
+
 HIST_DAYS = int(os.environ.get("HIST_DAYS", "180"))   # 盤後歷史回補天數
 TICK_DAYS = int(os.environ.get("TICK_DAYS", "12"))    # 逐筆成交回補天數（盤中籌碼）
-NEAR = 0.08          # 籌碼牆搜尋範圍：現價 ±8%（與前端一致）
+NEAR = 0.08          # 部位集中區搜尋範圍：現價 ±8%（與前端一致）
 # 觸及／穿越的容許距離隨波動調整：取「現價比例」與「近 10 日平均振幅比例」較大者
-TOL_TOUCH, ATR_TOUCH = 0.001, 0.05   # 觸及：進到牆位 0.1% 或 5% 日振幅內
-TOL_BREAK, ATR_BREAK = 0.002, 0.15   # 穿越：超過牆位 0.2% 或 15% 日振幅才算突破
+TOL_TOUCH, ATR_TOUCH = 0.001, 0.05   # 觸及：進到集中區 0.1% 或 5% 日振幅內
+TOL_BREAK, ATR_BREAK = 0.002, 0.15   # 穿越：超過集中區 0.2% 或 15% 日振幅才算突破
 DAY = dt.timedelta(days=1)
 
 srv = None
@@ -74,14 +76,8 @@ def from_wall(ts):
 
 
 def tdate_of(ts):
-    """牆上時間 → 所屬交易日（夜盤算下一個交易日）。"""
-    t = from_wall(ts)
-    d = t.date()
-    if t.hour * 60 + t.minute >= 14 * 60 + 30:
-        d += DAY
-    while d.weekday() >= 5:
-        d += DAY
-    return str(d)
+    """牆上時間 → 所屬交易日（夜盤與休市日算下一個交易日）。"""
+    return str(market.trade_date(from_wall(ts)))
 
 
 def D(s):
@@ -156,8 +152,9 @@ def calc_levels(date, F, rows, prev):
         if len(ks) < 3 or sum_c + sum_p < 500:
             continue
         pool = [k for k in ks if abs(k - F) <= F * NEAR] or ks
-        cw = max(pool, key=lambda k: st[k][0])
-        pw = max(pool, key=lambda k: st[k][2])
+        # 只看價外側：Call 取收盤價以上、Put 取收盤價以下，部位集中區才不會落在價格的另一側
+        cw = max([k for k in pool if k >= F] or [ks[-1]], key=lambda k: st[k][0])
+        pw = max([k for k in pool if k <= F] or [ks[0]], key=lambda k: st[k][2])
         # 最大痛點：前綴和，O(n)
         n = len(ks)
         c_cnt = c_sum = 0
@@ -189,32 +186,43 @@ def calc_levels(date, F, rows, prev):
     return out
 
 
+LEVEL_ALGO = "otm1"   # 價位算法版本：改定義時換名稱，歷史價位、驗證與盤後事件會自動重算
+
+
+def levels_current():
+    return q("select v from meta where k='level_algo'") == [(LEVEL_ALGO,)]
+
+
 def build_levels():
     dates = [r[0] for r in q("select distinct date from oi order by date")]
     fut = dict(q("select date, c from fut"))
-    have = {r[0] for r in q("select distinct date from levels")}
+    fresh = not levels_current()
+    have = set() if fresh else {r[0] for r in q("select distinct date from levels")}
     todo = [d for i, d in enumerate(dates) if d in fut and (d not in have or i >= len(dates) - 2)]
+    done = []
     for d in todo:
         i = dates.index(d)
         rows = q("select code,k,cp,oi,vol,px from oi where date=?", (d,))
         prev = q("select code,k,cp,oi,vol,px from oi where date=?", (dates[i - 1],)) if i else []
-        out = calc_levels(d, fut[d], rows, prev)
-        with _lock:
+        done.append((d, calc_levels(d, fut[d], rows, prev)))
+    with _lock:                 # 全部算完才一次換掉，查詢端不會看到算到一半的結果
+        if fresh:
+            _db.execute("delete from levels")
+            _db.execute("delete from verdict")
+            _db.execute("insert or replace into meta values ('level_algo', ?)", (LEVEL_ALGO,))
+        for d, out in done:
             _db.execute("delete from levels where date=?", (d,))
             _db.executemany("insert into levels values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", out)
-            _db.commit()
+        _db.commit()
 
 
-# ---------- 支撐壓力驗證 ----------
+# ---------- 部位集中區驗證 ----------
 def next_tday(d, tdays):
-    """d 之後的下一個交易日：優先用已知的期貨交易日，否則取下一個平日。"""
+    """d 之後的下一個交易日：優先用已知的期貨交易日，否則查休市日曆。"""
     i = tdays.get(d)
     if i is not None and i + 1 < len(tdays["_"]):
         return D(tdays["_"][i + 1])
-    n = D(d) + DAY
-    while n.weekday() >= 5:
-        n += DAY
-    return n
+    return market.next_open(D(d))
 
 
 _bar_cache = {}
@@ -264,7 +272,7 @@ def atr_map():
 
 
 def judge(sign, L, F0, bars, tt, tb):
-    """sign=+1 壓力（Call 牆）、-1 支撐（Put 牆）。"""
+    """sign=+1 上方（Call 集中區）、-1 下方（Put 集中區）。"""
     if sign * (F0 - L) > 0:
         return {"result": "na"}
     touch, pen, bounce = None, -1e18, 0.0
@@ -305,7 +313,7 @@ def verify_all():
             need.add(d)
             d += DAY
     need = sorted(d for d in need if d not in _bar_cache)
-    state.update(phase="下載分 K 以驗證支撐壓力", done=0, total=len(need))
+    state.update(phase="下載分 K 以驗證部位集中區", done=0, total=len(need))
     with concurrent.futures.ThreadPoolExecutor(6) as ex:
         for _ in ex.map(day_bars, need):
             state["done"] += 1
@@ -349,21 +357,19 @@ def gen_events():
         name = srv.contract_label(code).split(" ")[0]
         p = last.get(code)
         if p:
-            for side, typ, new, old, noi, ndoi in (("Call 牆", "shift_cw", cw, p["cw"], cw_oi, cw_doi),
-                                                   ("Put 牆", "shift_pw", pw, p["pw"], pw_oi, pw_doi)):
+            for side, typ, new, old, noi, ndoi in (("Call 集中區", "shift_cw", cw, p["cw"], cw_oi, cw_doi),
+                                                   ("Put 集中區", "shift_pw", pw, p["pw"], pw_oi, pw_doi)):
                 if new != old:
                     up = new > old
-                    mean = ("壓力上移，上檔空間打開" if up else "壓力下壓，上檔受限") if typ == "shift_cw" \
-                        else ("支撐墊高" if up else "支撐下移，防線後退")
-                    add(ts, date, code, typ, new, 1 if up else -1,
+                    add(ts, date, code, typ, new, 0,
                         f"{name} {side}{'上移' if up else '下移'} {fnum(old)}→{fnum(new)}",
-                        f"{mean}。新牆位 {fnum(noi)} 口（當日 {sg(ndoi)}）。")
+                        f"新位置未平倉 {fnum(noi)} 口（當日 {sg(ndoi)}）。")
                 else:
                     old_oi = p["cw_oi"] if typ == "shift_cw" else p["pw_oi"]
                     if old_oi and (noi - old_oi) / old_oi <= -0.2 and old_oi - noi >= 500:
-                        add(ts, date, code, "unwind_" + typ[-2:], new, 1 if typ == "shift_cw" else -1,
+                        add(ts, date, code, "unwind_" + typ[-2:], new, 0,
                             f"{name} {side} {fnum(new)} 減倉 {(noi - old_oi) / old_oi:.0%}",
-                            f"牆位未平倉由 {fnum(old_oi)} 降到 {fnum(noi)} 口，防守部位鬆動。")
+                            f"未平倉由 {fnum(old_oi)} 降到 {fnum(noi)} 口。")
         last[code] = {"cw": cw, "pw": pw, "cw_oi": cw_oi, "pw_oi": pw_oi}
 
     # 單日最大增倉履約價：建倉位置與成交換手比
@@ -384,14 +390,12 @@ def gen_events():
                     continue
                 k, doi, vol, oi = best
                 otm = k >= F if cp == "C" else k <= F
-                bias = (-1 if otm else 1) if cp == "C" else (1 if otm else -1)
-                mean = {("C", True): "價外 Call 建倉，上方壓力加重", ("C", False): "價內 Call 增倉，有買方追價跡象",
-                        ("P", True): "價外 Put 建倉，下方支撐增強", ("P", False): "價內 Put 增倉，有避險或追空跡象"}[(cp, otm)]
-                add(wall(D(date), 13, 45), date, code, "build_" + cp.lower(), k, bias,
+                mean = f"{'價外' if otm else '價內'} {word} 新增部位"
+                add(wall(D(date), 13, 45), date, code, "build_" + cp.lower(), k, 0,
                     f"{name} {word} {fnum(k)} 大增 {sg(doi)} 口",
                     f"{mean}。當日成交 {fnum(vol)} 口，新倉佔成交 {min(doi / vol, 1) if vol else 0:.0%}，累計 {fnum(oi)} 口。")
 
-    # 牆被突破後隔日的部位反應
+    # 集中區被越過後隔日的部位反應
     for date, code, kind, level, ndate in q("select date,code,kind,level,ndate from verdict "
                                             "where result='broken' and final=1 and kind in ('cw','pw')"):
         cp = "C" if kind == "cw" else "P"
@@ -400,17 +404,15 @@ def gen_events():
         if not a or not b or not a[0][0]:
             continue
         ch = (b[0][0] - a[0][0]) / a[0][0]
-        side = "Call 牆" if kind == "cw" else "Put 牆"
+        side = "Call 集中區" if kind == "cw" else "Put 集中區"
         if ch <= -0.15:
-            word, bias = "停損回補", (1 if kind == "cw" else -1)
-            mean = "賣方認賠出場，突破較可能延續"
+            word, mean = "部位減少", "原有部位出場"
         elif ch >= 0.1:
-            word, bias = "加碼防守", (-1 if kind == "cw" else 1)
-            mean = "賣方逆勢加碼，留意拉回測試"
+            word, mean = "部位增加", "該價位又有新部位"
         else:
-            word, bias, mean = "部位未動", 0, "賣方尚未表態"
-        add(wall(D(ndate), 13, 45), ndate, code, "react_" + kind, level, bias,
-            f"{srv.contract_label(code).split(' ')[0]} {side} {fnum(level)} 失守後{word}",
+            word, mean = "部位未動", "變化不大"
+        add(wall(D(ndate), 13, 45), ndate, code, "react_" + kind, level, 0,
+            f"{srv.contract_label(code).split(' ')[0]} {side} {fnum(level)} 被越過後{word}",
             f"未平倉 {fnum(a[0][0])} → {fnum(b[0][0])} 口（{ch:+.0%}）：{mean}。")
 
     # 結算位置
@@ -419,10 +421,10 @@ def gen_events():
         if not r:
             continue
         _, cw, pw, pain = r[0]
-        where = "站上 Call 牆" if price > cw else "跌破 Put 牆" if price < pw else "落在兩牆之間"
+        where = "高於 Call 集中區" if price > cw else "低於 Put 集中區" if price < pw else "落在兩個集中區之間"
         add(wall(D(sdate), 13, 30), sdate, code, "settle", price, 0,
             f"{srv.contract_label(code).split(' ')[0]} {code} 結算 {fnum(price)}",
-            f"{where}（Put 牆 {fnum(pw)}／Call 牆 {fnum(cw)}），距最大痛點 {fnum(pain)} {sg(price - pain)} 點。")
+            f"{where}（Put 集中區 {fnum(pw)}／Call 集中區 {fnum(cw)}），距最大痛點 {fnum(pain)} {sg(price - pain)} 點。")
 
     # 外資期貨淨部位大幅調整
     series = q("select date, ffut from inst order by date")
@@ -553,15 +555,7 @@ def watch_codes():
 
 
 def in_session():
-    t = srv.now_tpe()
-    hm, wd = t.hour * 60 + t.minute, t.weekday()
-    if 525 <= hm < 825:
-        return wd < 5
-    if hm >= 900:
-        return wd < 5
-    if hm < 300:
-        return 1 <= wd <= 5
-    return False
+    return market.session(srv.now_tpe().replace(tzinfo=None)) is not None
 
 
 def live_event(ts, td, code, typ, k, bias, title, detail, slot=0):
@@ -622,7 +616,7 @@ def collect_once():
 
 
 def live_signals(code, F, now, minute, td, spans):
-    """盤中事件：觸及／突破牆位、牆前放量防守、單一履約價爆量。這些就是日後盤中提醒的觸發點。"""
+    """盤中事件：觸及／越過集中區、集中區附近放量、單一履約價爆量。這些就是日後盤中提醒的觸發點。"""
     lv = q("select cw,cw_oi,pw,pw_oi,F from levels where code=? order by date desc limit 1", (code,))
     name = srv.contract_label(code).split(" ")[0]
     tt, tb = tolerances(F, (q("select avg(x) from (select h - l as x from fut order by date desc limit 10)")[0][0] or 0))
@@ -635,23 +629,23 @@ def live_signals(code, F, now, minute, td, spans):
 
     if lv:
         cw, cw_oi, pw, pw_oi, F0 = lv[0]
-        for kind, sign, L, oi, word, cp in (("cw", 1, cw, cw_oi, "Call 牆", "C"), ("pw", -1, pw, pw_oi, "Put 牆", "P")):
+        for kind, sign, L, oi, word, cp in (("cw", 1, cw, cw_oi, "Call 集中區", "C"), ("pw", -1, pw, pw_oi, "Put 集中區", "P")):
             if sign * (F0 - L) > 0:
-                continue  # 盤後收盤時就已越過的牆位不算本盤的支撐壓力
+                continue  # 盤後收盤時就已越過的不再追蹤
             pen = sign * (F - L)
             if pen > tb:
-                live_event(now, td, code, "break_" + kind, L, sign,
+                live_event(now, td, code, "break_" + kind, L, 0,
                            f"{name} {'突破' if sign > 0 else '跌破'} {word} {fnum(L)}",
-                           f"台指期 {fnum(F)}，已越過牆位 {fnum(pen)} 點（牆位 {fnum(oi)} 口）。")
+                           f"台指期 {fnum(F)}，已越過集中區 {fnum(pen)} 點（集中區 {fnum(oi)} 口）。")
             elif pen >= -tt:
                 live_event(now, td, code, "touch_" + kind, L, 0, f"{name} 觸及 {word} {fnum(L)}",
-                           f"台指期 {fnum(F)}，距牆位 {fnum(abs(pen))} 點（牆位 {fnum(oi)} 口）。")
+                           f"台指期 {fnum(F)}，距集中區 {fnum(abs(pen))} 點（集中區 {fnum(oi)} 口）。")
                 s5, n5, avg = burst(L, cp)
                 if s5 >= max(200, 3 * avg) and spans >= 3:
-                    live_event(now, td, code, "defense_" + kind, L, -sign,
-                               f"{name} {word} {fnum(L)} 牆前放量 {fnum(s5)} 口",
-                               f"價格貼近牆位時 5 分鐘成交 {fnum(s5)} 口（平常約 {fnum(avg)} 口），"
-                               f"推估{'賣方' if n5 < 0 else '買方'}主動，留意防守。", slot=minute // 1800)
+                    live_event(now, td, code, "defense_" + kind, L, 0,
+                               f"{name} {word} {fnum(L)} 附近放量 {fnum(s5)} 口",
+                               f"價格貼近集中區時 5 分鐘成交 {fnum(s5)} 口（平常約 {fnum(avg)} 口），"
+                               f"推估{'賣方' if n5 < 0 else '買方'}主動。", slot=minute // 1800)
     if spans >= 3:
         for (c, k, cp), dq in list(_recent.items()):
             if c != code:
@@ -671,7 +665,7 @@ RES = ("held", "fake", "broken")
 
 
 def build_stats(rows):
-    """rows：已定案的牆位驗證結果。回傳各分組的守住率。"""
+    """rows：已定案的集中區驗證結果。回傳各分組的守住率。"""
     def stat(label, sub):
         n = len(sub)
         cnt = {r: sum(1 for v in sub if v["result"] == r) for r in RES}
@@ -688,14 +682,14 @@ def build_stats(rows):
     def group(name, keyfn, order):
         groups.append({"name": name, "rows": [stat(lbl, [r for r in rows if keyfn(r) == lbl]) for lbl in order]})
 
-    groups.append({"name": "整體", "rows": [stat("全部牆位", rows)]})
-    group("牆位類型", lambda r: "Call 牆（壓力）" if r["kind"] == "cw" else "Put 牆（支撐）", ["Call 牆（壓力）", "Put 牆（支撐）"])
-    group("類型 × 合約", lambda r: ("Call 牆・" if r["kind"] == "cw" else "Put 牆・") + fam(r),
-          ["Call 牆・週選", "Call 牆・月選", "Put 牆・週選", "Put 牆・月選"])
+    groups.append({"name": "整體", "rows": [stat("全部集中區", rows)]})
+    group("集中區類型", lambda r: "Call 集中區" if r["kind"] == "cw" else "Put 集中區", ["Call 集中區", "Put 集中區"])
+    group("類型 × 合約", lambda r: ("Call 集中區・" if r["kind"] == "cw" else "Put 集中區・") + fam(r),
+          ["Call 集中區・週選", "Call 集中區・月選", "Put 集中區・週選", "Put 集中區・月選"])
     group("距結算天數", lambda r: "1 天內" if r["dte"] <= 1 else "2–3 天" if r["dte"] <= 3 else "4–7 天" if r["dte"] <= 7 else "8 天以上",
           ["1 天內", "2–3 天", "4–7 天", "8 天以上"])
-    group("牆位當日增減倉", lambda r: "增倉" if r["doi"] > 0 else "減倉或持平", ["增倉", "減倉或持平"])
-    group("籌碼集中度（牆位佔同側未平倉）", lambda r: "15% 以上" if r["conc"] >= .15 else "8–15%" if r["conc"] >= .08 else "8% 以下",
+    group("集中區當日增減倉", lambda r: "增倉" if r["doi"] > 0 else "減倉或持平", ["增倉", "減倉或持平"])
+    group("籌碼集中度（集中區佔同側未平倉）", lambda r: "15% 以上" if r["conc"] >= .15 else "8–15%" if r["conc"] >= .08 else "8% 以下",
           ["15% 以上", "8–15%", "8% 以下"])
     key = {}
     for r in rows:
@@ -713,7 +707,8 @@ def history():
     pains = [v for v in vd if v["kind"] == "pain" and v["final"]]
     conv = [v for v in pains if v["result"] != "away"]
     ev = [dict(zip(("id", "ts", "date", "code", "type", "k", "src", "bias", "title", "detail"), r))
-          for r in q("select id,ts,date,code,type,k,src,bias,title,detail from event order by ts")]
+          for r in q("select id,ts,date,code,type,k,src,bias,title,detail from event "
+                   "where title not like '%牆%' order by ts")]   # 改名前的盤中事件用的是舊價位定義，保留在庫裡但不顯示
     return {"state": dict(state), "params": {"touch": TOL_TOUCH, "brk": TOL_BREAK, "atr_touch": ATR_TOUCH, "atr_brk": ATR_BREAK, "days": HIST_DAYS},
             "levels": lv, "verdicts": vd, "events": ev,
             "stats": build_stats([v for v in vd if v["kind"] in ("cw", "pw") and v["final"]]),
@@ -753,7 +748,7 @@ def _dir_metric(key, pairs, **extra):
 
 def scorecard_calc(fut, lv, settle, ff, verdicts):
     """純計算。fut：{date:(o,h,l,c)}；lv：levels 列（dict）；settle：{code:price}；ff：{date:外資期貨淨口數}；
-    verdicts：已定案的牆位驗證（dict，含 kind/result）。"""
+    verdicts：已定案的集中區驗證（dict，含 kind/result）。"""
     tl = sorted(fut)
     nxt = {d: tl[i + 1] for i, d in enumerate(tl[:-1])}
     prv = {d: tl[i - 1] for i, d in enumerate(tl) if i}
@@ -909,7 +904,7 @@ def attach(server_module):
     _db = sqlite3.connect(os.path.join(srv.DATA, "hist.db"), check_same_thread=False)
     _db.execute("pragma journal_mode=wal")
     _db.executescript(SCHEMA)
-    state["ready"] = bool(q("select 1 from verdict limit 1"))
+    state["ready"] = bool(q("select 1 from verdict limit 1")) and levels_current()   # 舊算法的價位不拿出來顯示
 
 
 def start(server_module):

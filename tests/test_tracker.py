@@ -46,7 +46,7 @@ class WatchTest(unittest.TestCase):
 
     def test_same_price_merges_names(self):
         w = P.Watch(dict(LV, cw2=1050))
-        self.assertEqual(w.items[1050]["names"], ["Call 牆", "次一道 Call 牆"])
+        self.assertEqual(w.items[1050]["names"], ["Call 集中區", "第二 Call 集中區"])
 
 
 def mem():
@@ -206,7 +206,7 @@ class DayWindow(unittest.TestCase):
             self.assertEqual(tr.step(bars, t0 + 915), t0 + 900)
             tr.note.flush(t0 + 915)
         self.assertEqual(len(sent), 1)
-        self.assertIn("收在 Call 牆 1,050 之上", sent[0])
+        self.assertIn("收在 Call 集中區 1,050 之上", sent[0])
 
 
 if __name__ == "__main__":

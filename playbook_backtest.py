@@ -59,7 +59,7 @@ def load():
         oi = {cp: {r[1]: r[3] for r in rows if r[0] == code and r[2] == cp} for cp in "CP"}
         end = A.wall(n, 13, 30) if expiry == str(n) else t1
         b5 = srv._agg([b for b in b1 if A.wall(A.D(d), 16, 0) <= b[0] < end], 5)
-        if len(b5) < 50 or lv[6] <= lv[9]:      # 資料不足，或 Call 牆不高於 Put 牆（沒有區間可言）
+        if len(b5) < 50 or lv[6] <= lv[9]:      # 資料不足，或 Call 集中區不高於 Put 集中區（沒有區間可言）
             continue
         out.append({"date": d, "code": code, "bars": b5, "qs": [q_at(b[0] + P.BAR) for b in b5],
                     "lv": P.day_levels(F, lv[6], lv[9], lv[13], tt, tb, oi)})

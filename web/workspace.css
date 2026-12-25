@@ -274,3 +274,21 @@ body.ws-on footer { display: none; }
 #rvTrades tr[data-ts]:hover td { background: var(--panel2); }
 .rv-sum td { font-weight: 700; }
 .rv-diff { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); }
+
+/* 今日空間 */
+.ws-space { padding: 10px 12px 6px; border: 1px solid var(--line); border-radius: var(--radius); }
+.ws-space h4 { font-size: 14px; color: var(--text); font-weight: 600; }
+.ws-space h4 small { margin-left: 6px; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.sp-big { display: flex; align-items: center; gap: 12px; }
+.sp-big > b { font-size: 21px; white-space: nowrap; }
+.sp-big span { font-size: 12.5px; } .sp-big small, .ws-space .vrow small { display: block; color: var(--muted); font-size: 12px; }
+.sp-bar { position: relative; height: 10px; margin: 12px 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--brand) 18%, transparent); }
+.sp-bar .rg { position: absolute; top: 0; bottom: 0; border-radius: 5px; background: color-mix(in srgb, var(--brand) 60%, transparent); }
+.sp-bar .px { position: absolute; top: -4px; width: 3px; height: 18px; border-radius: 2px; background: var(--text); transform: translateX(-50%); }
+.ws-space .bf-ends { margin-bottom: 4px; } .ws-space .sp-cap { font-size: 11.5px; margin-bottom: 8px; }
+.sp-det { border-top: 1px solid var(--line); padding: 6px 0; } .sp-det summary { cursor: pointer; color: var(--brand); padding: 3px 0; }
+.sp-det p { margin: 6px 0; } .sp-cal { width: 100%; border-collapse: collapse; font-size: 12px; text-align: right; } .sp-cal th { color: var(--muted); font-weight: 500; text-align: left; }
+.ws-prob { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 4px; background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--brand); }
+.ws-stale { position: absolute; left: 10px; bottom: 34px; z-index: 3; max-width: calc(100% - 190px); padding: 4px 9px; border: 1px solid var(--accent); border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent); font-size: 12px; pointer-events: none; }
+@media (max-width: 900px) { .ws-stale { left: 6px; max-width: calc(100% - 120px); font-size: 11px; } }

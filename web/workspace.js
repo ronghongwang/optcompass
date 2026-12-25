@@ -1,15 +1,15 @@
 'use strict';
-/* TradingView 式工作區：歷史牆位階梯線、驗證與事件標記、盤中籌碼副圖、右側面板、繪圖工具、驗證統計頁、QFR 趨勢偵測圖層。
+/* TradingView 式工作區：歷史集中區階梯線、驗證與事件標記、盤中籌碼副圖、右側面板、繪圖工具、驗證統計頁、QFR 趨勢偵測圖層。
    依賴 app.js 的全域：S、K、$、fmt、sgn、cls、cssv、rgba、render、chartBars、setChartData。 */
 (function () {
   const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
   /* 圖層組合：一次切換週期與所有圖層。沒列出的圖層一律關閉。 */
   const FLAGS = ['q60', 'qfr', 'qfrLine', 'qfrRange', 'qfrBrk', 'qfrZone', 'qfrRev', 'ma', 'hist', 'verdict', 'events', 'alerts', 'flow'];
-  const LAYERS = ['wall', 'sub', 'pain', 'sd', 'prof', 'fit'];
+  const LAYERS = ['wall', 'sub', 'pain', 'sd', 'prof', 'prob', 'fit'];
   const PRESET = {
-    plan:   { tf: '60', o: ['qfr', 'qfrLine', 'qfrRange', 'hist'], l: ['wall', 'pain', 'sd', 'prof', 'fit'] },
-    track:  { tf: '5',  o: ['q60', 'qfr', 'qfrLine', 'qfrBrk', 'alerts', 'flow'], l: ['wall', 'sd'] },
+    plan:   { tf: '60', o: ['qfr', 'qfrLine', 'qfrRange', 'hist'], l: ['wall', 'prof', 'prob', 'fit'] },
+    track:  { tf: '5',  o: ['q60', 'qfr', 'qfrLine', 'qfrBrk', 'alerts', 'flow'], l: ['wall', 'prob'] },
     review: { tf: '15', o: ['q60', 'qfr', 'qfrLine', 'hist', 'verdict', 'events', 'alerts'], l: ['wall'] },
   };
   // 時段：日盤盤中預設「追蹤」，其餘時間預設「規劃」。同一時段內保留使用者自己的調整
@@ -24,7 +24,7 @@
     for (const k of LAYERS) K.layers[k] = PRESET[p].l.includes(k);
     opt.layers = { ...K.layers }; opt.tf = PRESET[p].tf; opt.preset = p; opt.slot = slot();
   };
-  if (opt.slot !== slot() || !opt.layers) usePreset(slot()[0] === 'D' ? 'track' : 'plan'); else Object.assign(K.layers, opt.layers);
+  if (opt.slot !== slot() || !opt.layers) usePreset(slot()[0] === 'D' ? 'track' : 'plan'); else Object.assign(K.layers, { prob: true }, opt.layers);
   K.tf = opt.tf === 'D' ? 'D' : +opt.tf;
   const keep = () => save('ws.opt2', opt);
   const W = window.WS = { hist: null, flow: null, old: [], more: true, busy: false, times: [], s: {}, mk: null, fmap: new Map(),
@@ -33,8 +33,8 @@
   const dts = d => Date.parse(d + 'T00:00:00Z') / 1000;
   const md = d => d.slice(5).replace('-', '/');
   const hm = ts => new Date(ts * 1000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
-  // 所屬交易日（14:30 之後算下一個交易日，跳過週末），回傳該日 00:00 的秒數
-  const tdateTs = ts => { let d = Math.floor(ts / 86400); if (ts - d * 86400 >= 870 * 60) d++; while ((d + 4) % 7 === 6 || (d + 4) % 7 === 0) d++; return d * 86400; };
+  // 所屬交易日（14:30 之後算下一個交易日，跳過週末與休市日），回傳該日 00:00 的秒數
+  const tdateTs = ts => { let d = Math.floor(ts / 86400); if (ts - d * 86400 >= 870 * 60) d++; while (isOff(d)) d++; return d * 86400; };
   const bucket = ts => { // 與 app.js aggregate() 相同的分 K 歸併規則
     if (K.tf === 'D') return tdateTs(ts);
     const day = Math.floor(ts / 86400) * 86400, m0 = (ts - day) / 60, m = m0 === 300 || m0 === 825 ? m0 - 1 : m0, base = m >= 525 && m < 825 ? 525 : 0;
@@ -50,7 +50,7 @@
   const kindName = c => !c[6] ? '月選' : c[6] === 'W' ? '週三選' : '週五選';
   const set = (sel, html) => { const el = $(sel); if (el && el.__h !== html) { el.innerHTML = html; el.__h = html; } };
 
-  // 目前合約家族（月選／最近結算）的逐日牆位，from＝該日盤後起算點（15:00 夜盤開盤）
+  // 目前合約家族（月選／最近結算）的逐日集中區，from＝該日盤後起算點（15:00 夜盤開盤）
   function famRows() {
     if (!W.hist) return [];
     const key = fam() + W.hist.n;
@@ -230,11 +230,11 @@
   /* ---------- 圖表圖層 ---------- */
   const RES = { held: ['守', '守住'], fake: ['假', '假突破'], broken: ['失', '失守'], untested: ['', '未測試'], na: ['', '已越過'],
                 toward: ['', '往痛點靠近'], away: ['', '遠離痛點'], pinned: ['', '釘在痛點'] };
-  const LIVE = { held: '觸及・守住中', fake: '曾穿越・已拉回', broken: '目前越過牆位', untested: '尚未觸及', na: '開盤前已越過',
+  const LIVE = { held: '觸及・守住中', fake: '曾穿越・已拉回', broken: '目前越過集中區', untested: '尚未觸及', na: '開盤前已越過',
                  toward: '往痛點靠近中', away: '遠離痛點中', pinned: '貼著痛點' };
-  const EV = { shift: '牆位移動', build: '大量建倉', unwind: '牆位減倉', react: '失守後反應', settle: '結算', inst: '外資期貨',
-               touch: '觸及牆位', break: '突破牆位', defense: '牆前防守', flow: '盤中爆量' };
-  const EVS = { shift: '牆移', build: '建倉', unwind: '減倉', react: '反應', settle: '結算', inst: '外資', touch: '觸牆', break: '穿牆', defense: '防守', flow: '爆量' };
+  const EV = { shift: '集中區移動', build: '大量建倉', unwind: '集中區減倉', react: '失守後反應', settle: '結算', inst: '外資期貨',
+               touch: '觸及集中區', break: '越過集中區', defense: '附近放量', flow: '盤中爆量' };
+  const EVS = { shift: '移動', build: '建倉', unwind: '減倉', react: '反應', settle: '結算', inst: '外資', touch: '觸及', break: '越過', defense: '放量', flow: '爆量' };
   const evName = e => EV[e.type.split('_')[0]] || e.type;
   const evOn = e => e.code === 'TX' || W.codes.has(e.code);
 
@@ -242,7 +242,7 @@
     const LC = LightweightCharts;
     const line = () => K.chart.addSeries(LC.LineSeries, {
       lineType: LC.LineType.WithSteps, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
-      priceFormat: { type: 'price', precision: 0, minMove: 1 }, autoscaleInfoProvider: orig => K.layers.fit ? orig() : null });
+      priceFormat: { type: 'price', precision: 0, minMove: 1 }, autoscaleInfoProvider: () => null });
     W.s.cw = line(); W.s.pw = line(); W.s.pain = line();
     const qline = (title, solid) => K.chart.addSeries(LC.LineSeries, { lineType: LC.LineType.WithSteps, lineWidth: 2, lineStyle: solid ? 0 : 2, color: solid ? Q60 : QCOL, title,
       priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
@@ -422,16 +422,23 @@
         `<span>${['', '未突破', '向上突破', '向下突破'][r[1]]}${latest && qs && qs.breakout_state !== 'NONE' && qs.bars_since_breakout != null ? '・' + brkText(qs) : ''}</span>` +
         `<span>價格位置 ${zoneName(r[5], Q.position_levels)}</span>` + (Q.rev.has(b.time) ? '<span class="acc">逆向穿越</span>' : '')) + '</div>';
     const l = opt.hist ? levelAt(b.time) : null;
-    h += `<div class="lg ${opt.hist ? '' : 'off'}">${eye('hist', '歷史牆位')}<span class="nm">選擇權籌碼${l ? ` ${md(l.date)} 盤後・${kindName(l.code)}` : ''}</span>` +
-      (l ? `<span class="cc">Call 牆（壓力）${fmt(l.cw)}</span><span class="cp">Put 牆（支撐）${fmt(l.pw)}</span><span class="acc">最大痛點 ${fmt(l.pain)}</span>` : '') + '</div>';
+    h += `<div class="lg ${opt.hist ? '' : 'off'}">${eye('hist', '歷史集中區')}<span class="nm">選擇權籌碼${l ? ` ${md(l.date)} 盤後・${kindName(l.code)}` : ''}</span>` +
+      (l ? `<span class="cc">Call 集中區${fmt(l.cw)}</span><span class="cp">Put 集中區${fmt(l.pw)}</span><span class="acc">最大痛點 ${fmt(l.pain)}</span>` : '') + '</div>';
     const f = W.fmap.get(b.time), m = METRIC[opt.metric];
     h += `<div class="lg ${opt.flow ? '' : 'off'}">${eye('flow', '盤中籌碼副圖')}<span class="nm">盤中籌碼 ${m[0]}</span>` +
       (f ? `<span><b class="${cls(f[0])}">${sgn(f[0])}</b> ${m[1]}</span><span>當日累計 <b class="${cls(f[1])}">${sgn(f[1])}</b></span>` : '') + '</div>';
     set('#wsLegend', h);
   }
 
+  // 滑到哪個價位，就顯示碰到那裡的機率
+  function hoverProb(p) {
+    const el = $('#wsProb'), v = K.layers.prob && W.m && p && p.point && (p.paneIndex || 0) === 0 ? K.candle.coordinateToPrice(p.point.y) : null;
+    el.hidden = v == null || !spaceOk(); if (el.hidden) return;
+    el.innerHTML = `${fmt(v)}（${sgn(Math.round(v - W.m.F))} 點）收盤前觸及機率 <b>${pctP(touchP(v, W.m.F))}</b>`;
+  }
+
   function onMove(p) {
-    W.hoverT = p && p.time != null ? p.time : null; legend(W.hoverT); hoverLabel(p);
+    W.hoverT = p && p.time != null ? p.time : null; legend(W.hoverT); hoverLabel(p); hoverProb(p);
     const tip = $('#wsTip');
     if (W.tool !== 'measure' || !W.anchor || W.anchor.done || !p || !p.point) return;
     const price = K.candle.coordinateToPrice(p.point.y); if (price == null) return;
@@ -470,8 +477,8 @@
   const labelsSoon = () => { clearTimeout(labT); labT = setTimeout(labels, 80); };
   function labels() {
     if (!K.candle || !W.m || !W.data || !W.data.length) return;
-    const F = W.data[W.data.length - 1].close, H = K.chart.panes()[0].getHeight(), Y = p => K.candle.priceToCoordinate(p);
-    const all = K.lines.map(l => { const o = l.options(); return { price: o.price, title: o.title, color: o.color, wall: /牆/.test(o.title), obj: l, key: 'axisLabelVisible' }; });
+    const F = W.m.F, H = K.chart.panes()[0].getHeight(), Y = p => K.candle.priceToCoordinate(p);
+    const all = K.lines.map(l => { const o = l.options(); return { price: o.price, title: o.title, color: o.color, wall: /集中/.test(o.title), obj: l, key: 'axisLabelVisible' }; });
     for (const k of ['sh', 'sl', 'qh', 'ql', 'ma5', 'ma20', 'ma60']) if (W.last[k] != null) {
       const o = W.s[k].options(); if (W.names[k] == null) W.names[k] = o.title;
       all.push({ price: W.last[k], title: W.names[k] || k.toUpperCase(), name: W.names[k], color: o.color, wall: false, obj: W.s[k], key: 'lastValueVisible' });
@@ -486,10 +493,10 @@
       else if (c.wall) (c.price > F ? up : dn).push(c);
       if (c.obj.__lab !== show) { c.obj.__lab = show; c.obj.applyOptions(c.name == null ? { [c.key]: show } : { [c.key]: show, title: show ? c.name : '' }); } // 線圖的名稱不會跟著數值一起隱藏
     }
-    // 牆位在畫面外時，用邊緣小標籤提示方向與距離
+    // 集中區在畫面外時，用邊緣小標籤提示方向與距離
     const chip = (c, a) => `<span class="${a}" style="--c:${c.color}">${a === 'u' ? '↑' : '↓'} ${c.title} ${fmt(c.price)}<small>${sgn(c.price - F)}</small></span>`;
     const near = l => l.sort((a, b) => Math.abs(a.price - F) - Math.abs(b.price - F))[0];
-    const e = $('#wsEdge'); e.style.right = K.chart.priceScale('right').width() + 6 + 'px'; e.style.height = H - top + 'px'; e.style.top = top + 'px';
+    const e = $('#wsEdge'); e.style.right = K.chart.priceScale('right').width() + probW() + 6 + 'px'; e.style.height = H - top + 'px'; e.style.top = top + 'px';
     set('#wsEdge', (up.length ? chip(near(up), 'u') : '') + (dn.length ? chip(near(dn), 'd') : ''));
   }
   function hoverLabel(p) {
@@ -606,18 +613,36 @@
     set('#wsDir', one('60分', W.q60) + (K.tf === 60 ? '' : one(K.tf === 'D' ? '日K' : K.tf + '分', qOk())));
   }
 
-  // 白話解讀：把位置、方向、歷史依據、盤中力道、結算各講一句
+  /* ---------- 今日空間卡片 ---------- */
+  function renderSpace(m) {
+    const X = S.space, e = spaceOk();
+    if (!e) return set('#wsSpace', `<h4>今日空間</h4><p>${S.spaceErr ? '暫時無法估計：' + S.spaceErr : '估計中…'}</p>`);
+    const F = m.F, has = X.hi != null, hi = has ? Math.max(X.hi, F) : F, lo = has ? Math.min(X.lo, F) : F, M = X.model;
+    const d3 = touchDist(.3) || 0, a = Math.min(lo, F - d3), b = Math.max(hi, F + d3), x = v => ((v - a) / (b - a || 1) * 100).toFixed(1) + '%';
+    const row = (k, v, sub) => `<div class="vrow"><span>${k}${sub ? `<small>${sub}</small>` : ''}</span><b>${v}</b></div>`;
+    const size = e.pct == null ? '' : e.pct >= 80 ? '比同時刻平常大' : e.pct <= 20 ? '比同時刻平常小' : '和同時刻平常差不多';
+    const r10 = v => fmt(Math.round(v / 10) * 10);
+    set('#wsSpace', `<h4>今日空間<small>交易日 ${md(X.tdate)}・估到 13:45 收盤</small></h4>` +
+      `<div class="sp-big"><b>約 ${r10(e.mid)} 點</b><span>${X.m > 0 ? '從現在起還可能走的全距' : '整個交易日可能走的全距'}<small>常見範圍 ${r10(e.low)}～${r10(e.high)} 點</small></span></div>` +
+      `<div class="sp-bar" role="img" aria-label="已走區間 ${fmt(lo)} 到 ${fmt(hi)}，現價 ${fmt(F)}"><i class="rg" style="left:${x(lo)};width:calc(${x(hi)} - ${x(lo)})"></i><i class="px" style="left:${x(F)}"></i></div>` +
+      `<div class="bf-ends"><span>${fmt(a)}</span><span>現價 ${fmt(F)}</span><span>${fmt(b)}</span></div>` +
+      `<p class="sp-cap">深色＝已走區間；淺色兩端延伸到觸及機率 30% 的價位。</p>` +
+      (has ? row('已走全距', `${fmt(hi - lo)} 點`, `${fmt(lo)}～${fmt(hi)}${size ? '・' + size : ''}`) +
+        row(`再創新高（過 ${fmt(hi)}）`, pctP(touchP(hi, F))) + row(`再創新低（破 ${fmt(lo)}）`, pctP(touchP(lo, F))) : '') +
+      (X.iv_old ? `<p class="acc">波動率資料日是 ${md(X.iv_date)}，盤後資料還沒更新，估計會偏舊。</p>` : '') +
+      `<details class="sp-det"><summary>這個機率準不準？</summary><p>用 ${M.from.slice(0, 7)} 起的資料估計，再拿沒看過的 ${M.test_from.slice(0, 7)}～${M.to.slice(0, 7)}（${fmt(M.test_days)} 個交易日）驗證，預測和實際平均差 ${fmt(M.error * 100, 1)} 個百分點；實際全距有 ${fmt(M.cover * 100)}% 落在「常見範圍」內。</p>` +
+      `<table class="sp-cal"><tr><th>預測</th>${M.calibration.filter((_, i) => i % 2 === 0 || i === 9).map(c => `<td>${fmt(c[0] * 100)}%</td>`).join('')}</tr><tr><th>實際</th>${M.calibration.filter((_, i) => i % 2 === 0 || i === 9).map(c => `<td>${fmt(c[1] * 100)}%</td>`).join('')}</tr></table>` +
+      `<p>隱含波動率 ${fmt(X.iv * 100, 1)}%（${md(X.iv_date)} 盤後）。只估幅度，不判斷漲跌；重大消息當天可能低估。</p></details>`);
+  }
+
+  // 白話解讀：把位置、方向、盤中力道、結算各講一句
   function renderBrief(m) {
-    const F = m.F, cw = m.callWall.k, pw = m.putWall.k, rows = [], H = W.hist && W.hist.state.ready ? W.hist : null;
+    const F = m.F, cw = m.callWall.k, pw = m.putWall.k, rows = [];
     const add = (k, c, main, sub) => rows.push(`<div class="bf-row ${c}"><span class="k">${k}</span><span>${main}${sub ? `<small>${sub}</small>` : ''}</span></div>`);
-    let meter = '';
-    if (F > cw) add('位置', 'bull', `現價 <b>${fmt(F)}</b> 已站上壓力（Call 牆 <b>${fmt(cw)}</b>），高出 ${fmt(F - cw)} 點`, '賣方是認賠回補還是加碼防守，要等盤後未平倉公布才看得出來。');
-    else if (F < pw) add('位置', 'bear', `現價 <b>${fmt(F)}</b> 已跌破支撐（Put 牆 <b>${fmt(pw)}</b>），低了 ${fmt(pw - F)} 點`, '賣方是認賠回補還是加碼防守，要等盤後未平倉公布才看得出來。');
-    else {
-      add('位置', '', `現價 <b>${fmt(F)}</b> 在支撐與壓力之間`, `離下方支撐 ${fmt(F - pw)} 點、離上方壓力 ${fmt(cw - F)} 點。`);
-      meter = `<div class="bf-meter"><div class="tr"></div><div class="px" style="left:${((F - pw) / (cw - pw || 1) * 100).toFixed(1)}%"></div></div>` +
-        `<div class="bf-ends"><span class="cp">支撐 ${fmt(pw)}</span><span class="cc">壓力 ${fmt(cw)}</span></div>`;
-    }
+    const far = `Put 集中區 <b>${fmt(pw)}</b>、Call 集中區 <b>${fmt(cw)}</b>`, tp = k => spaceOk() ? `，觸及機率 ${pctP(touchP(k, F))}` : '';
+    if (F > cw) add('位置', '', `現價 <b>${fmt(F)}</b> 已越過 Call 集中區 <b>${fmt(cw)}</b>，高出 ${fmt(F - cw)} 點`, '部位是出場還是增加，要等盤後未平倉公布才看得出來。');
+    else if (F < pw) add('位置', '', `現價 <b>${fmt(F)}</b> 已越過 Put 集中區 <b>${fmt(pw)}</b>，低了 ${fmt(pw - F)} 點`, '部位是出場還是增加，要等盤後未平倉公布才看得出來。');
+    else add('位置', '', far, `離 Put 集中區 ${fmt(F - pw)} 點${tp(pw)}；離 Call 集中區 ${fmt(cw - F)} 點${tp(cw)}。部位多不代表擋得住。`);
     const say = (k, s, name) => {
       if (!s || !s.trend_direction) return;
       const ms = MSI[s.market_state];
@@ -627,39 +652,34 @@
     };
     say('方向', W.q60 && W.q60.state, 'QFR 60 分');
     if (K.tf !== 60) say('短線', qOk() && qOk().state, `QFR ${tfName().replace(' K', '')}`);
-    if (H) {
-      const sfx = S.code.length === 6 ? 'M' : 'W', near = cw - F < F - pw ? 'cw' : 'pw', st = H.stats.by[near + sfx];
-      const name = (sfx === 'M' ? '月選' : '週選') + (near === 'cw' ? '壓力' : '支撐');
-      if (st && st.tested) add('依據', '', `較近的是${near === 'cw' ? '壓力' : '支撐'}：這類${name}過去 ${H.params.days} 天被碰到 ${st.tested} 次，守住 <b>${pct(st.held / st.tested)}</b>`,
-        st.tested < 8 ? '樣本很少，只能參考。' : st.held / st.tested < .5 ? '多數時候守不住，碰到時不要預設會反彈。' : '過去多數時候守得住。');
-    }
     const Fl = W.flow && W.flow.code === S.code && W.flow.strikes.length ? W.flow : null;
     if (Fl) {
-      const net = Fl.strikes.reduce((a, r) => a + (r[1] === 'C' ? r[4] : -r[4]), 0);
-      add('盤中', net > 0 ? 'bull' : net < 0 ? 'bear' : '', `今天選擇權推估主動買盤偏${net > 0 ? ' Call（偏多）' : net < 0 ? ' Put（偏空）' : '中性'}，多空力道 <b>${sgn(net)}</b> 口`, '由成交價推估，不是交易所公布的數字。');
+      const net = Fl.strikes.reduce((a, r) => a + (r[1] === 'C' ? r[4] : -r[4]), 0), vol = Fl.strikes.reduce((a, r) => a + r[2], 0);
+      const cur = S.tick && S.tick.mkt ? S.tick.mkt.tdate : null, old = cur && Fl.tdate !== cur;
+      add('盤中', '', old ? `本交易日還沒有選擇權成交資料，最近一筆是 ${md(Fl.tdate)}` : vol < 1000 ? `選擇權成交只有 ${fmt(vol)} 口，力道還看不出來` :
+        `選擇權推估主動買盤偏${net > 0 ? ' Call' : net < 0 ? ' Put' : '中性'}，力道 <b>${sgn(net)}</b> 口`, old || vol < 1000 ? '' : '和價格同步變動，不能預測下一段；由成交價推估。');
     }
-    if (m.days > 0) add('結算', '', `${m.days >= 1 ? fmt(m.days, 1) + ' 天' : fmt(m.days * 24, 1) + ' 小時'}後結算，最大痛點 <b>${fmt(m.pain)}</b> 在現價${m.pain >= F ? '上方' : '下方'} ${fmt(Math.abs(m.pain - F))} 點`,
-      H && H.pain.rate != null ? `過去 ${H.params.days} 天，隔日往痛點靠近的比例是 ${pct(H.pain.rate)}。` : '');
-    set('#wsBrief', `<h4>現在怎麼看<small>${S.code}・資料整理，非投資建議</small></h4>${meter}${rows.join('')}<p class="note">五年回測中，QFR 突破搭配籌碼牆的規則沒有通過驗證；以上只描述現況。</p>`);
+    if (m.days > 0) add('結算', '', `${md(m.c.expiry)} 13:30 結算（${m.days >= 1 ? fmt(m.days, 1) + ' 天' : fmt(m.days * 24, 1) + ' 小時'}後）`, S.tick && S.tick.mkt && S.tick.mkt.holiday ? `今日休市，${hm(S.tick.mkt.next)} 開盤。` : '');
+    set('#wsBrief', `<h4>現在怎麼看<small>${S.code}・資料整理，非投資建議</small></h4>${rows.join('')}<p class="note">五年回測中，QFR 突破搭配部位集中區的規則沒有通過驗證；以上只描述現況。</p>`);
   }
 
   function renderSide() {
-    renderUser(); renderWatch(); if (W.m) renderBrief(W.m); renderQfr(); renderDir(); renderPane(); renderTrack();
+    renderUser(); renderWatch(); if (W.m) { renderSpace(W.m); renderBrief(W.m); } renderQfr(); renderDir(); renderPane(); renderTrack();
     if (!W.hist || !W.hist.state.ready) { const w = waiting(); set('#wsNow', w); if (W.evFilter !== 'alert') set('#wsEvents', w); set('#wsVerdicts', w); set('#wsVerSum', ''); renderFlow(); return; }
     const H = W.hist, sfx = S.code.length === 6 ? 'M' : 'W';
-    // 價位：本盤驗證＋同類牆位歷史表現
+    // 價位：本盤驗證＋同類集中區歷史表現
     const mine = H.verdicts.filter(v => v.code === S.code), last = mine.length ? mine[mine.length - 1].date : null;
     const cur = mine.filter(v => v.date === last);
     let h = '';
     if (cur.length) {
       const live = !cur[0].final;
-      h += `<h4>${live ? '本盤驗證（進行中）' : '最近一次驗證'}・${md(last)} 盤後牆位 → ${md(cur[0].ndate)}</h4>` +
-        cur.map(v => `<div class="vrow"><span>${{ cw: 'Call 牆', pw: 'Put 牆', pain: '最大痛點' }[v.kind]} <b>${fmt(v.level)}</b> <small>起始距離 ${fmt(v.dist0)} 點</small></span>` +
+      h += `<h4>${live ? '本盤驗證（進行中）' : '最近一次驗證'}・${md(last)} 盤後集中區 → ${md(cur[0].ndate)}</h4>` +
+        cur.map(v => `<div class="vrow"><span>${{ cw: 'Call 集中區', pw: 'Put 集中區', pain: '最大痛點' }[v.kind]} <b>${fmt(v.level)}</b> <small>起始距離 ${fmt(v.dist0)} 點</small></span>` +
           `<span class="vb ${v.result}">${live ? LIVE[v.result] : RES[v.result][1]}</span></div>`).join('');
     } else h += `<p>${S.code} 不在驗證範圍：目前只驗證最近結算的合約與月選。</p>`;
-    h += `<h4 style="margin-top:12px">同類牆位歷史表現・近 ${H.params.days} 天${S.code.length === 6 ? '月選' : '週選'}</h4>` +
-      `<div class="vrow"><span>Call 牆（壓力）</span><small>${statLine(H.stats.by['cw' + sfx])}</small></div>` +
-      `<div class="vrow"><span>Put 牆（支撐）</span><small>${statLine(H.stats.by['pw' + sfx])}</small></div>`;
+    h += `<h4 style="margin-top:12px">同類集中區歷史表現・近 ${H.params.days} 天${S.code.length === 6 ? '月選' : '週選'}</h4>` +
+      `<div class="vrow"><span>Call 集中區</span><small>${statLine(H.stats.by['cw' + sfx])}</small></div>` +
+      `<div class="vrow"><span>Put 集中區</span><small>${statLine(H.stats.by['pw' + sfx])}</small></div>`;
     set('#wsNow', h);
 
     // 事件
@@ -675,8 +695,8 @@
     // 驗證
     const rows = famRows(), vmap = new Map(H.verdicts.map(v => [v.date + v.code + v.kind, v]));
     set('#wsVerSum', `<h4>${famName()}合約・近 ${H.params.days} 天</h4>` +
-      `<div class="vrow"><span>Call 牆</span><small>${statLine(H.stats.by['cw' + sfx])}</small></div>` +
-      `<div class="vrow"><span>Put 牆</span><small>${statLine(H.stats.by['pw' + sfx])}</small></div>` +
+      `<div class="vrow"><span>Call 集中區</span><small>${statLine(H.stats.by['cw' + sfx])}</small></div>` +
+      `<div class="vrow"><span>Put 集中區</span><small>${statLine(H.stats.by['pw' + sfx])}</small></div>` +
       `<div class="vrow"><span>最大痛點</span><small>隔日往痛點靠近 ${pct(H.pain.rate)}（${H.pain.n} 次）</small></div>` +
       `<button class="btn ghost" id="wsToStats">看完整驗證統計</button>`);
     const item = (v, name) => v ? `<span>${name} ${fmt(v.level)} <b class="vb ${v.result}">${v.final ? RES[v.result][1] : LIVE[v.result]}</b></span>` : '<span></span>';
@@ -771,7 +791,7 @@
       top.map(r => {
         const c = r[1] === 'C', wall = m && (c ? r[0] === m.callWall.k : r[0] === m.putWall.k);
         return `<tr><td><i class="bar" style="width:${Math.max(3, r[2] / max * 46)}px;background:var(${c ? '--call' : '--put'})"></i>` +
-          `<b class="${c ? 'cc' : 'cp'}">${c ? 'Call' : 'Put'} ${fmt(r[0])}</b>${wall ? ' <span class="vb">牆</span>' : ''}</td>` +
+          `<b class="${c ? 'cc' : 'cp'}">${c ? 'Call' : 'Put'} ${fmt(r[0])}</b>${wall ? ' <span class="vb">集中區</span>' : ''}</td>` +
           `<td>${fmt(r[2])}</td><td>${fmt(r[2] ? r[3] / r[2] : 0, 1)}</td><td class="${cls(r[4])}">${sgn(r[4])}</td></tr>`;
       }).join('') + '</tbody></table>');
   }
@@ -791,22 +811,22 @@
     if (!W.hist.state.ready) return set('#vGroups', waiting());
     const H = W.hist, G = H.stats.groups, all = G[0].rows[0], kind = G[1].rows, P = H.params;
     const kp = (l, v, s, c = '') => `<div class="kpi"><div class="l">${window.Guide ? Guide.h(l) : l}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></div>`;
-    set('#vKpis', kp('牆位守住率', pct(all.rate), `被測試 ${all.tested} 次中守住 ${all.held} 次`, 'acc') +
-      kp('被測試比例', pct(all.n ? all.tested / all.n : null), `${all.n} 個牆位樣本`) +
-      kp('Call 牆守住率', pct(kind[0].rate), `測試 ${kind[0].tested} 次`, 'cc') + kp('Put 牆守住率', pct(kind[1].rate), `測試 ${kind[1].tested} 次`, 'cp') +
+    set('#vKpis', kp('集中區守住率', pct(all.rate), `被測試 ${all.tested} 次中守住 ${all.held} 次`, 'acc') +
+      kp('被測試比例', pct(all.n ? all.tested / all.n : null), `${all.n} 個集中區樣本`) +
+      kp('Call 集中區守住率', pct(kind[0].rate), `測試 ${kind[0].tested} 次`, 'cc') + kp('Put 集中區守住率', pct(kind[1].rate), `測試 ${kind[1].tested} 次`, 'cp') +
       kp('假突破比例', pct(all.tested ? all.fake / all.tested : null), '穿越後收盤拉回') + kp('隔日往痛點靠近', pct(H.pain.rate), `${H.pain.n} 次`));
     const dates = H.levels.map(l => l.date);
     set('#vAsof', dates.length ? `${dates[0]} ～ ${dates[dates.length - 1]}・最近結算合約與月選` : '');
-    set('#vRule', `每個交易日盤後取得牆位後，用下一個夜盤加日盤（15:00 到隔日 13:45，結算日到 13:30）的台指期 1 分 K 評分。` +
-      `<b>觸及</b>＝價格進到牆位 ${fmt(P.touch * 100, 1)}% 或近 10 日平均振幅的 ${fmt(P.atr_touch * 100)}% 以內（取較大者）；` +
+    set('#vRule', `每個交易日盤後取得集中區後，用下一個夜盤加日盤（15:00 到隔日 13:45，結算日到 13:30）的台指期 1 分 K 評分。` +
+      `<b>觸及</b>＝價格進到集中區 ${fmt(P.touch * 100, 1)}% 或近 10 日平均振幅的 ${fmt(P.atr_touch * 100)}% 以內（取較大者）；` +
       `<b>守住</b>＝觸及後最大穿越不超過 ${fmt(P.brk * 100, 1)}% 或振幅的 ${fmt(P.atr_brk * 100)}%，且收盤沒有越過；` +
-      `<b>假突破</b>＝穿越超過容許值但收盤回到牆內；<b>失守</b>＝收盤越過牆位；沒有觸及的算<b>未測試</b>，不列入守住率。` +
+      `<b>假突破</b>＝穿越超過容許值但收盤回到原側；<b>失守</b>＝收盤越過集中區；沒有觸及的算<b>未測試</b>，不列入守住率。` +
       `樣本數少的分組只能當參考，不代表未來表現。`);
     set('#vGroups', '<div class="vgrid">' + G.slice(1).map(g => `<div class="card"><h2>${g.name}</h2><table class="vtable"><thead><tr><th></th><th>樣本</th><th>測試</th><th>守住率</th><th>假突破</th><th>失守</th><th>平均反彈</th></tr></thead><tbody>` +
       g.rows.map(r => `<tr><td>${r.label}</td><td>${r.n}</td><td>${r.tested}</td><td><span class="vrate"><i style="width:${(r.rate || 0) * 100}%"></i></span>${pct(r.rate)}</td>` +
         `<td>${r.fake}</td><td>${r.broken}</td><td>${r.bounce == null ? '—' : fmt(r.bounce) + ' 點'}</td></tr>`).join('') + '</tbody></table></div>').join('') + '</div>');
     const vs = H.verdicts.filter(v => v.kind !== 'pain' && v.result !== 'untested' && v.result !== 'na').reverse().slice(0, 300);
-    set('#vTable', '<thead><tr><th>牆位日 → 驗證日</th><th>合約</th><th>牆位</th><th>起始距離</th><th>結果</th><th>最大穿越</th><th>觸及後反彈</th><th>收盤</th></tr></thead><tbody>' +
+    set('#vTable', '<thead><tr><th>集中區日 → 驗證日</th><th>合約</th><th>集中區</th><th>起始距離</th><th>結果</th><th>最大穿越</th><th>觸及後反彈</th><th>收盤</th></tr></thead><tbody>' +
       vs.map(v => `<tr data-ts="${v.touch}"><td>${md(v.date)} → ${md(v.ndate)}</td><td>${kindName(v.code)} ${v.code}</td>` +
         `<td class="${v.kind === 'cw' ? 'cc' : 'cp'}">${v.kind === 'cw' ? 'Call' : 'Put'} ${fmt(v.level)}</td><td>${fmt(v.dist0)}</td>` +
         `<td><span class="vb ${v.result}">${v.final ? RES[v.result][1] : LIVE[v.result]}</span></td><td>${fmt(Math.max(0, v.pen))}</td><td>${fmt(v.bounce)}</td><td>${fmt(v.close)}</td></tr>`).join('') + '</tbody>');

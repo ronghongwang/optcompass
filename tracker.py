@@ -19,6 +19,7 @@ import threading
 import time
 
 import analytics as A
+import market
 import notify
 import playbook as P
 import qfr
@@ -73,24 +74,24 @@ class Tracker:
         return None
 
     def fixed(self, now, d, code, expiry, F, cw, pw, sd):
-        row = self.q("select code,expiry,levels from playbook where date=?", (d,))
-        if row:
-            return d, row[0][0], row[0][1], json.loads(row[0][2])
+        row = self.q("select code,expiry,levels,rules from playbook where date=?", (d,))
+        if row and row[0][3] == P.RULES_VERSION:
+            return d, row[0][0], expiry if row[0][0] == code else row[0][1], json.loads(row[0][2])
         rng = [r[0] for r in self.q("select h-l from fut where date<=? order by date desc limit 10", (d,))]
         oi = {cp: dict(self.q("select k,oi from oi where date=? and code=? and cp=?", (d, code, cp))) for cp in "CP"}
         lv = P.day_levels(F, cw, pw, sd, *A.tolerances(F, sum(rng) / len(rng)), oi)
-        self.x("insert or ignore into playbook values (?,?,?,?,?,?)", (d, code, expiry, json.dumps(lv), P.RULES_VERSION, now))
+        self.x("insert or replace into playbook values (?,?,?,?,?,?)", (d, code, expiry, json.dumps(lv), P.RULES_VERSION, now))
         return d, code, expiry, lv
 
     @staticmethod
     def next_day(d, bars, now):
-        """d 的下一個交易日：看哪一天真的有日盤成交；還沒有就取下一個還沒過完的平日（連假會自動順延）。"""
+        """d 的下一個交易日：看哪一天真的有日盤成交；還沒有就查休市日曆，取下一個還沒過完的交易日。"""
         i = bisect.bisect_left(bars, [A.wall(A.D(d) + A.DAY)])
         for b in bars[i:]:
             if 525 <= b[0] % 86400 // 60 < 825:
                 return A.from_wall(b[0]).date()
         n, t = A.D(d) + A.DAY, A.from_wall(now)
-        while n.weekday() >= 5 or n < t.date() or (n == t.date() and t.hour * 60 + t.minute >= 840):
+        while not market.is_open(n) or n < t.date() or (n == t.date() and t.hour * 60 + t.minute >= 840):
             n += A.DAY
         return n
 

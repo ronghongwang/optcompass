@@ -5,6 +5,7 @@
 !/seed
 !/*.py
 !/qfr_config.json
+!/space_model.json
 !/vercel.json
 __pycache__
 .env*

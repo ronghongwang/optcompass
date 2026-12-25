@@ -1,4 +1,4 @@
-"""劇本引擎：60 分 QFR 定方向、籌碼牆定價位、5 分 K 找觸發。即時追蹤與回測共用這一份。
+"""劇本引擎：60 分 QFR 定方向、部位集中區定價位、5 分 K 找觸發。即時追蹤與回測共用這一份。
 
 純計算，不碰網路與資料庫。規則在看到回測結果之前就寫定（RULES_VERSION），要改規則就升版重跑，
 不要對著結果微調。
@@ -6,7 +6,7 @@
 時間序：盤後籌碼公布後，一個交易日（夜盤＋次日日盤）只用同一組籌碼價位；每根 5 分 K 收完才判斷，
 下一根開盤才進場；60 分方向只用當時已收完的 K。
 """
-RULES_VERSION = "PLAYBOOK_1"
+RULES_VERSION = "PLAYBOOK_2"      # 2：部位集中區改為只取價外側、結算日遇休市順延；進出場規則不變
 NAMES = {"breakout": "順勢突破", "pullback": "順勢拉回", "edge": "區間邊緣", "fakeout": "假突破"}
 BAR = 300                 # 觸發週期（秒）
 CONFIRM_SEC = 900         # 盤中力道取最近 15 分鐘
@@ -19,7 +19,7 @@ def cost(price):
 
 
 def next_wall(strikes, wall, F, side, near=0.08):
-    """wall 之外、現價 ±8% 內未平倉最大的下一道牆。strikes：{履約價: 該側未平倉}。"""
+    """wall 之外、現價 ±8% 內未平倉最大的下一個集中區。strikes：{履約價: 該側未平倉}。"""
     pool = [k for k, oi in strikes.items() if oi and side * (k - wall) > 0 and abs(k - F) <= F * near]
     return max(pool, key=lambda k: (strikes[k], -abs(k - wall))) if pool else None
 
@@ -35,13 +35,13 @@ class Setup:
         self.kind, self.side, self.lv, self.use_qfr = kind, side, lv, use_qfr
         self.state = "WAIT"
         self.prev = None          # 前一根 5 分收盤
-        self.broken = False       # 本日是否曾收在牆外（區分「區間邊緣」與「假突破」）
+        self.broken = False       # 本日是否曾收在集中區外（區分「區間邊緣」與「假突破」）
         self.level = self.target = self.confirm = None
         self.entry = self.entry_ts = self.trigger_ts = None
         self.exit = self.exit_ts = None
         self.stop_next = False
 
-    # 以多方座標描述：far＝目標側的牆（多方看 Call 牆），near＝防守側的牆（多方看 Put 牆）
+    # 以多方座標描述：far＝目標側的集中區（多方看 Call），near＝防守側的集中區（多方看 Put）
     def _walls(self):
         lv = self.lv
         return (lv["cw"], lv["pw"]) if self.side > 0 else (lv["pw"], lv["cw"])
@@ -176,8 +176,8 @@ class Watch:
 
     def __init__(self, lv):
         self.lv, self.items, self.prev = lv, {}, None
-        for name, p in (("Call 牆", lv["cw"]), ("Put 牆", lv["pw"]), ("次一道 Call 牆", lv["cw2"]),
-                        ("次一道 Put 牆", lv["pw2"]), ("盤後 +1σ", lv["F"] + lv["sd"] if lv["sd"] else None),
+        for name, p in (("Call 集中區", lv["cw"]), ("Put 集中區", lv["pw"]), ("第二 Call 集中區", lv["cw2"]),
+                        ("第二 Put 集中區", lv["pw2"]), ("盤後 +1σ", lv["F"] + lv["sd"] if lv["sd"] else None),
                         ("盤後 −1σ", lv["F"] - lv["sd"] if lv["sd"] else None)):
             self._add(name, p)
         self.fixed = set(self.items)
@@ -225,7 +225,7 @@ class Day:
     """一個交易日的完整追蹤：八組劇本＋價位。從第一根 K 依序餵入，結果只由輸入決定，重啟後重算會得到相同結果。"""
 
     def __init__(self, lv, use_qfr=True):
-        self.setups = setups(lv, use_qfr) if lv["cw"] > lv["pw"] else []   # Call 牆不高於 Put 牆就沒有區間可言
+        self.setups = setups(lv, use_qfr) if lv["cw"] > lv["pw"] else []   # Call 集中區不高於 Put 集中區就沒有區間可言
         self.watch, self.log, self.alerts, self._near = Watch(lv), [], [], set()
 
     def _note(self, p, stage, ts, price):
