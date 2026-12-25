@@ -73,6 +73,17 @@ def last_session(t):
     return "day" if is_open(t.date()) and 825 <= t.hour * 60 + t.minute < 900 else "night"
 
 
+def session_span(t, kind):
+    """最近一次開過的日盤或夜盤（kind：'day'／'night'）的起訖牆上時間。"""
+    h, m, mins = (8, 45, 300) if kind == "day" else (15, 0, 840)
+    d = t.date()
+    while True:
+        s = dt.datetime(d.year, d.month, d.day, h, m)
+        if is_open(d) and s <= t:
+            return s, s + dt.timedelta(minutes=mins)
+        d -= DAY
+
+
 def next_start(t):
     """t 之後最近一次開盤的牆上時間。"""
     d = t.date()

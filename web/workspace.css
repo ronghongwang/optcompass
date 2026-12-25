@@ -19,7 +19,7 @@ body.ws-on footer { display: none; }
 .ws-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 12px;
   background: var(--panel); border-bottom: 1px solid var(--line); }
 .ws-bar .kquote b { font-size: 19px; }
-.ws-bar .kquote > span:last-child:not(.chg) { display: none; } /* 報價時間頁首已有 */
+.ws-bar .kquote > .at { display: none; } /* 報價時間頁首已有 */
 .ws-dir { display: flex; gap: 12px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .ws-gap { flex: 1; }
 .ws-asof { color: var(--muted); font-size: 12px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -215,7 +215,7 @@ body.ws-on footer { display: none; }
 
   .ws-bar { padding: 6px 12px; gap: 6px 8px; }
   .ws-bar .kquote { flex: 1; min-width: 0; flex-wrap: nowrap; white-space: nowrap; gap: 8px; }
-  .ws-bar .kquote > span:first-child { display: none; }
+  .ws-bar .kquote > span:first-child, .ws-bar .kquote > .idx { display: none; }
   .ws-bar .kquote b { font-size: 20px; }
   .ws-bar .kquote .chg { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
   .ws-bar .ws-gap, .lbl-l, .ws-asof, .ws-clock { display: none; }

@@ -25,7 +25,7 @@ function lastPrice() {
   const b = K.bars[K.bars.length - 1];
   if (b && e.date) list.push({ F: b[4], ref: b[0] > isoDay(e.date) * 86400 + 49500 ? e.c : p.c, t: b[0] + 59, src: '分 K' });
   const lf = S.live && S.live.fut;
-  if (lf && lf.last && S.live.at - (S.tick ? S.tick.at : 0) > 20000 && /^(日盤|夜盤)$/.test(S.live.session)) list.push({ F: lf.last, ref: lf.ref, t: Date.parse(S.live.ts.slice(0, 19) + 'Z') / 1000, src: '期交所行情' });
+  if (lf && lf.last && S.live.at - (S.tick ? S.tick.at : 0) > 20000 && /^(日盤|夜盤)$/.test(S.live.session)) list.push({ F: lf.last, ref: lf.ref, t: Date.parse(S.live.ts.slice(0, 19) + 'Z') / 1000, src: S.live.source || '期交所行情' });
   const t = S.tick;
   if (t && t.last) list.push({ F: t.last, ref: t.ref, t: t.t + 60, src: t.source });
   return list.reduce((a, b) => b.t >= a.t ? b : a, { t: -1 });
@@ -647,6 +647,13 @@ async function loadSpace() {
   render();
 }
 
+// 加權指數；只有和台指期成交時間相差 2 分鐘內才列期現貨價差，避免拿夜盤期貨去比現貨收盤
+function indexText() {
+  const x = S.live && S.live.spot, t = S.tick; if (!x || !x.last) return '';
+  const d = x.last - x.ref, near = t && x.t && Math.abs(t.t - x.t) <= 120;
+  return `<span class="idx">加權 ${fmt(x.last)} <span class="${cls(d)}">${sgn(d)}</span>${x.t && !near ? `（${wallText(x.t)}）` : ''}${near ? ` · 期現貨價差 ${sgn(t.last - x.last)}` : ''}</span>`;
+}
+
 function renderChart(m) {
   if (!K.chart && !initChart()) return;
   K.m = m; K.lv = levels(m);
@@ -670,7 +677,7 @@ function renderChart(m) {
   const t = S.tick, pct = m.ref ? m.chg / m.ref * 100 : 0;
   $('#kQuote').innerHTML = `<span>${t ? '台指期近月' : m.futName}</span><b class="${cls(m.chg)}">${fmt(m.F)}</b>` +
     `<span class="chg ${cls(m.chg)}">${sgn(m.chg)}（${sgn(pct, 2)}%）</span>` +
-    (t ? `<span>${t.source} · ${t.time.slice(11)}${t.fresh ? '' : '（最後成交）'}</span>` : '');
+    (t ? `<span class="at">${t.source} · ${t.time.slice(11)}${t.fresh ? '' : '（最後成交）'}</span>` : '') + indexText();
   $('#kAsof').textContent = `${S.code}｜${m.c.label} · OI ${S.eod.asof} 盤後`;
   $('#kLegend').innerHTML = `<span><i style="background:var(--call)"></i>Call 未平倉</span><span><i style="background:var(--put)"></i>Put 未平倉</span>` +
     `<span><i style="background:var(--accent)"></i>最大痛點</span><span><i style="background:var(--blue)"></i>預期波動 ±1σ</span><span>右側色帶＝觸及機率，橫條＝各履約價未平倉口數</span>`;

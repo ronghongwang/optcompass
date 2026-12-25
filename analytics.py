@@ -587,9 +587,9 @@ def collect_once():
         agg, rows = [0, 0, 0.0, 0.0, 0, 0], []
         for (k, cp), v in cur.items():
             dv = v[5] - p["vol"].get((k, cp), 0)
-            p["vol"][(k, cp)] = v[5]
-            if dv <= 0:
+            if dv <= 0:      # 換資料來源時累計量可能略少，保留較大值才不會重複計量
                 continue
+            p["vol"][(k, cp)] = v[5]
             last = v[2]
             sdir = minute_sign(p["px"], (k, cp), last) if last else 0
             o = 0 if cp == "C" else 1

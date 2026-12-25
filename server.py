@@ -7,8 +7,8 @@
 
 資料來源（皆為公開資料）：
   - 盤後未平倉 / 三大法人：FinMind 開放資料 API（資料源自臺灣期貨交易所）
-  - 盤中即時報價（含夜盤）：臺灣期貨交易所行情資訊網
-  - 台指期分 K 與即時快照：FinMind（需 FINMIND_TOKEN，贊助方案）；無 token 時退回期交所行情
+  - 即時報價（台指期、選擇權，含夜盤；加權指數）與台指期分 K：FinMind（需 FINMIND_TOKEN，贊助方案）；
+    無 token 或 FinMind 沒有當盤資料時退回臺灣期貨交易所行情資訊網
 環境變數 FINMIND_TOKEN：可寫在專案根目錄的 .env（不進版控）。
 """
 import calendar
@@ -16,6 +16,7 @@ import concurrent.futures
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -59,6 +60,8 @@ load_env()
 
 FINMIND = "https://api.finmindtrade.com/api/v4/data"
 FINMIND_SNAP = "https://api.finmindtrade.com/api/v4/taiwan_futures_snapshot"
+FINMIND_OPT = "https://api.finmindtrade.com/api/v4/taiwan_options_snapshot"
+FINMIND_STOCK = "https://api.finmindtrade.com/api/v4/taiwan_stock_tick_snapshot"
 MIS = "https://mis.taifex.com.tw/futures/api/"
 TPE = dt.timezone(dt.timedelta(hours=8))
 EOD_TTL = 30 * 60
@@ -332,7 +335,82 @@ def market_now():
             "next": wall_ts(market.next_start(t)), "tdate": str(market.trade_date(t))}
 
 
+# FinMind 選擇權快照的代號：商品（3 碼）＋履約價＋月份字母（A–L 買權、M–X 賣權）＋西元年末碼。
+# 週三到期 TX1、TX2、TX4、TX5；週五到期 TXU、TXV、TXX、TXY、TXZ（第 1～5 個週五）；月選 TXO
+OPT_ID = re.compile(r"(TX\w)(\d+)([A-X])(\d)")
+FRI = "UVXYZ"
+
+
+def opt_key(sid):
+    """TXY39000L6 → ("TXY", 12, "6", 39000.0, "C")；認不得的代號回傳 None。"""
+    m = OPT_ID.fullmatch(sid)
+    if not m:
+        return None
+    n = ord(m[3]) - 65
+    return m[1], n % 12 + 1, m[4], float(m[2]), "C" if n < 12 else "P"
+
+
+def opt_series(code):
+    """202612F4 → ("TXY", 12, "6")，對應 opt_key 的前三項。"""
+    suf = code[6:]
+    prod = "TXO" if not suf else "TX" + (suf[1] if suf[0] == "W" else FRI[int(suf[1]) - 1])
+    return prod, int(code[4:6]), code[3]
+
+
+def snap_quotes(rows, code, span):
+    """選擇權快照 → 報價列。只收 span 這一盤有成交的合約：沒成交的列會留著前一盤的舊價，開盤前另有全為 0 的空列。"""
+    want, (a, b) = opt_series(code), (str(x) for x in span)
+    out = []
+    for r in rows:
+        key = opt_key(r["options_id"])
+        if key and key[:3] == want and r["total_volume"] and a <= r["date"][:19] <= b:
+            out.append([key[3], key[4], r["close"], r["buy_price"], r["sell_price"], r["total_volume"],
+                        round(r["close"] - r["change_price"], 2)])
+    return sorted(out)
+
+
+def fetch_index():
+    """加權指數最新值；取不到時回傳 None，不影響選擇權報價。"""
+    try:
+        r = finmind_get(FINMIND_STOCK, {"data_id": "001"}, timeout=8)[0]
+        t = dt.datetime.strptime(r["date"][:19], "%Y-%m-%d %H:%M:%S")
+        return {"name": "加權指數", "last": r["close"], "ref": round(r["close"] - r["change_price"], 2), "high": r["high"],
+                "low": r["low"], "open": r["open"], "vol": r["total_volume"], "time": str(t), "t": wall_ts(t)}
+    except Exception:
+        return None
+
+
+def finmind_live(code, mt):
+    span = market.session_span(now_tpe().replace(tzinfo=None), "night" if mt else "day")
+    with concurrent.futures.ThreadPoolExecutor(3) as ex:
+        opt = ex.submit(cached, "opt_snap", 5, lambda: finmind_get(FINMIND_OPT, {}, timeout=15))
+        idx = ex.submit(cached, "index", 10, fetch_index)
+        fut = ex.submit(finmind_tick)
+        rows, spot, tk = opt.result(), idx.result(), fut.result()
+    ok = wall_ts(span[0]) <= tk["t"] <= wall_ts(span[1])
+    return {"quotes": snap_quotes(rows, code, span), "spot": spot, "source": "即時快照",
+            "fut": {"name": "台指期近月", **{k: tk[k] for k in ("last", "ref", "high", "low", "open", "vol", "time")}} if ok else None}
+
+
 def fetch_live(code, mt):
+    """選擇權鏈與台指期報價：FinMind 優先；連不上或沒有這一盤的資料時改用期交所行情。"""
+    data = None
+    if os.environ.get("FINMIND_TOKEN"):
+        try:
+            data = finmind_live(code, mt)
+            if data["fut"]:
+                return data
+        except Exception:
+            pass
+    try:
+        return mis_live(code, mt)
+    except Exception:
+        if data:      # FinMind 有回應，只是這一盤還沒有成交
+            return data
+        raise
+
+
+def mis_live(code, mt):
     base = {"SymbolType": "O", "KindID": "1", "CID": "TXO", "RowSize": "全部",
             "PageNo": "", "SortColumn": "", "AscDesc": "A"}
     ql = mis("getQuoteListOption", dict(base, MarketType=str(mt), ExpireMonth=code)).get("QuoteList") or []
@@ -355,7 +433,7 @@ def fetch_live(code, mt):
         elif "/" not in q["SymbolID"] and item["last"]:
             futs.append(item)
     fut = max(futs, key=lambda x: x["vol"]) if futs else None
-    return {"quotes": quotes, "fut": fut, "spot": spot if spot and spot["last"] else None}
+    return {"quotes": quotes, "fut": fut, "spot": spot if spot and spot["last"] else None, "source": "期交所行情"}
 
 
 def get_live(code):
@@ -641,16 +719,20 @@ def build_kline_before(before):
             (now_tpe().date() - end).days < analytics.HIST_DAYS}
 
 
+def finmind_tick():
+    rows = finmind_get(FINMIND_SNAP, {"data_id": "TXF"}, timeout=10)
+    r = next((x for x in rows if x["futures_id"] == "TXFR1"), None) or max(rows, key=lambda x: x["total_volume"])
+    t = dt.datetime.strptime(r["date"][:19], "%Y-%m-%d %H:%M:%S")
+    return {"id": r["futures_id"], "last": r["close"], "open": r["open"], "high": r["high"], "low": r["low"],
+            "ref": round(r["close"] - r["change_price"], 2), "vol": r["total_volume"],
+            "bid": r["buy_price"], "ask": r["sell_price"],
+            "time": r["date"][:19], "t": wall_ts(t), "source": "即時快照"}
+
+
 def fetch_tick():
     if os.environ.get("FINMIND_TOKEN"):
         try:
-            rows = finmind_get(FINMIND_SNAP, {"data_id": "TXF"}, timeout=10)
-            r = next((x for x in rows if x["futures_id"] == "TXFR1"), None) or max(rows, key=lambda x: x["total_volume"])
-            t = dt.datetime.strptime(r["date"][:19], "%Y-%m-%d %H:%M:%S")
-            return {"id": r["futures_id"], "last": r["close"], "open": r["open"], "high": r["high"], "low": r["low"],
-                    "ref": round(r["close"] - r["change_price"], 2), "vol": r["total_volume"],
-                    "bid": r["buy_price"], "ask": r["sell_price"],
-                    "time": r["date"][:19], "t": wall_ts(t), "source": "即時快照"}
+            return finmind_tick()
         except Exception:
             pass
     mt, _ = session_now()
