@@ -2,7 +2,7 @@
   "id": "/",
   "name": "期權羅盤｜台指選擇權籌碼分析",
   "short_name": "期權羅盤",
-  "description": "台指選擇權未平倉、三大法人與支撐壓力驗證，一眼看懂今日籌碼。",
+  "description": "台指期今日可能走多遠、各價位觸及機率，與選擇權未平倉分佈。",
   "lang": "zh-Hant",
   "dir": "ltr",
   "start_url": "./",
@@ -18,7 +18,7 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
-    { "name": "走勢圖", "url": "./#chart", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "圖表", "url": "./", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "大戶動向", "url": "./#inst", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "預測力驗證", "url": "./#verify", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]

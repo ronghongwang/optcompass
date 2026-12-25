@@ -1,0 +1,20 @@
+# systemd 服務；安裝步驟見 docs/部署到Linux.md
+[Unit]
+Description=期權羅盤
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=optcompass
+WorkingDirectory=/opt/optcompass
+Environment=PYTHONUNBUFFERED=1 HOST=127.0.0.1 PORT=8765
+ExecStart=/usr/bin/python3 /opt/optcompass/server.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
