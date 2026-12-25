@@ -112,6 +112,18 @@ def estimate(m, F, iv, sofar, gap=1):
     return out
 
 
+def wash(e, dist, kind="back"):
+    """停損離現價 dist 點：被掃到的情況中，收盤前又回到現價的比例（back）；休市時設好、開盤直接跳過停損價的比例（gap）。"""
+    w = model()["wash"]
+    z, xs, ys = abs(dist) / e["scale"] if e["scale"] > 0 else 9, w["z"], w[kind]
+    if z <= xs[0]:
+        return ys[0]
+    for a, b, p, q in zip(xs, xs[1:], ys, ys[1:]):
+        if z <= b:
+            return p + (q - p) * (z - a) / (b - a)
+    return ys[-1]
+
+
 def touch(e, dist):
     """離現價 dist 點的價位，收盤前被碰到的機率。"""
     if e["scale"] <= 0:

@@ -986,7 +986,7 @@ def build_space():
     sofar = (x["hi"] - x["lo"]) / x["F"] if x["hi"] is not None else 0
     md = space.model()
     return dict(x, est=space.estimate(x["m"], x["F"], x["iv"], sofar, x["gap"]), mkt=market_now(),
-                model={k: md[k] for k in ("from", "to", "days", "test_from", "test_days", "calibration", "error", "cover")})
+                model={k: md[k] for k in ("from", "to", "days", "test_from", "test_days", "calibration", "error", "cover", "wash")})
 
 
 # ---------- QFR 趨勢偵測（核心計算在 qfr.py，這裡只準備 K 線並輸出公開狀態） ----------
@@ -1111,6 +1111,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(cached("space", 10, build_space))
             if u.path == "/api/history":
                 return self.send_json(cached("history", 15, analytics.history))
+            if u.path == "/api/terrain":
+                code = qs.get("contract", ["all"])[0]
+                if not code.isalnum():
+                    return self.send_json({"error": "contract 參數錯誤"}, 400)
+                return self.send_json(cached(("terrain", code), 120, lambda: analytics.terrain(code)))
             if u.path == "/api/insight":
                 return self.send_json(cached("insight", 60, analytics.scorecard))
             if u.path == "/api/playbook":

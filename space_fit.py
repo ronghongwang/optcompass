@@ -16,6 +16,8 @@ import space as Sp
 
 POINTS = [0, 60, 120, 180, 300, 420, 540, 660, 780, 840, 1065, 1080, 1095, 1110, 1140, 1170, 1200, 1230, 1260, 1290, 1320, 1335, 1350]
 GRID = [i / 20 for i in range(1, 41)]          # z：距離÷預估剩餘全距
+WASH_Z = [.1, .2, .3, .45, .6, .8, 1, 1.3]     # 停損距離÷預估剩餘全距
+WASH_M = [0, 300, 660, 1065, 1080, 1110, 1140, 1200, 1260, 1320]
 DIST = [.1, .25, .5, .75, 1, 1.25, 1.5, 2]     # 驗證用的距離（以隱含日 1σ 為單位），兩側都算
 
 
@@ -64,7 +66,7 @@ def load(path):
             p, f = b[k - 1][3] if k else b[0][4], b[k:]
             hi, lo = (max(x[1] for x in b[:k]), min(x[2] for x in b[:k])) if k else (p, p)
             up, dn = max(max(x[1] for x in f) - p, 0) / p, max(p - min(x[2] for x in f), 0) / p
-            rows[m] = dict(iv=iv, sofar=(hi - lo) / p, up=up, dn=dn, rem=up + dn, nh=(hi - p) / p, nl=(p - lo) / p, gap=gap)
+            rows[m] = dict(iv=iv, sofar=(hi - lo) / p, up=up, dn=dn, rem=up + dn, nh=(hi - p) / p, nl=(p - lo) / p, gap=gap, p=p, f=(b, k) if m in WASH_M else None)
         out.append((d, rows))
     return out
 
@@ -97,6 +99,30 @@ def fit(rows, m):
 
 def prob(c, r, x):
     return c["top"] * math.exp(-(x / Sp.scale(c, r["iv"], r["sofar"], r["gap"]) / c["lam"]) ** c["k"])
+
+
+def stops(rows, c):
+    """每一筆、每個停損距離、多空各一次：[(z, 是否被掃到, 之後是否回到原價, 是否開盤就跳過停損價)]。"""
+    out = []
+    for r in rows:
+        (b, k), p, s = r["f"], r["p"], Sp.scale(c, r["iv"], r["sofar"], r["gap"])
+        for z in WASH_Z:
+            for side in (1, -1):               # 1：多單，停損在下方；-1：空單，停損在上方
+                st, hit = p * (1 - side * z * s), None
+                for i in range(k, len(b)):
+                    if (b[i][2] <= st) if side > 0 else (b[i][1] >= st):
+                        hit = i
+                        break
+                if hit is None:
+                    out.append((z, False, False, False))
+                    continue
+                back = any((x[1] >= p) if side > 0 else (x[2] <= p) for x in b[hit + 1:])
+                out.append((z, True, back, (st - b[hit][4]) * side / p > .0005))
+    return out
+
+
+def by_z(recs, i):
+    return [sum(r[i] for r in recs if r[0] == z and r[1]) / max(1, sum(r[1] for r in recs if r[0] == z)) for z in WASH_Z]
 
 
 def main(path):
@@ -142,10 +168,25 @@ def main(path):
     for name, f in (("夜盤", lambda r: r[2] < 840), ("開盤前", lambda r: r[2] in (840, 1065)), ("日盤", lambda r: r[2] > 1065),
                     ("上方", lambda r: r[3] == "up"), ("下方", lambda r: r[3] == "dn"), ("跨假日", lambda r: r[4] > 1 and r[2] <= 1065), ("平日", lambda r: r[4] == 1)):
         table([r for r in allp if f(r)], name)
+    # 停損被掃到之後又回到原價的比例：只跟「距離÷預估剩餘全距」有關，各時段與前後半期都接近
+    A, B, G = [], [], []
+    for m in WASH_M:
+        a, b = [r[m] for _, r in tr if m in r], [r[m] for _, r in te if m in r]
+        c = fit(a, m)
+        x, y = stops(a, c), stops(b, c)
+        A, B = A + x, B + y
+        G += x + y if m == 1065 else []
+    pred, real, hits = by_z(A, 2), by_z(B, 2), sum(r[1] for r in B)
+    for z, p, h in zip(WASH_Z, pred, real):
+        print(f"  停損距離 {z:.2f}：估計期回到原價 {p:.0%}，驗證期 {h:.0%}")
+    allw, gapw = by_z(A + B, 2), by_z(G, 3)
+    wash = {"z": WASH_Z, "back": [round(v, 3) for v in allw], "gap": [round(v, 3) for v in gapw], "test": [[round(p, 3), round(h, 3)] for p, h in zip(pred, real)],
+            "error": round(sum(abs(p - h) for p, h in zip(pred, real)) / len(pred), 4), "hits": hits}
+    print("回到原價平均誤差", wash["error"], "跳空", wash["gap"])
     rnd = lambda o: {k: [round(x, 5) for x in v] if isinstance(v, list) else round(v, 5) for k, v in o.items()}
     pts = [rnd(fit([r[m] for _, r in data if m in r], m)) for m in POINTS]
     out = {"from": data[0][0], "to": data[-1][0], "days": len(data), "test_from": te[0][0], "test_days": len(te), "calibration": cal, "cover": round(sum(valid) / len(valid), 3),
-           "error": round(sum(abs(p - h) * n for p, h, n in cal) / sum(n for *_, n in cal), 4), "points": pts}
+           "error": round(sum(abs(p - h) * n for p, h, n in cal) / sum(n for *_, n in cal), 4), "wash": wash, "points": pts}
     with open(Sp.MODEL, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     print("平均校準誤差", out["error"], "→", Sp.MODEL)

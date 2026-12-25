@@ -63,6 +63,7 @@
       <div class="seg" id="wsPreset" aria-label="圖層組合">
         <button data-p="plan" title="60 分 K、歷史集中區、未平倉分佈、預期波動">規劃</button>
         <button data-p="track" title="5 分 K、60 分方向、集中區、盤中力道">追蹤</button>
+        <button data-p="chips" title="60 分 K、籌碼地形圖、部位集中區">籌碼</button>
         <button data-p="review" title="15 分 K、驗證與事件標記">檢討</button>
       </div>
       <div class="ws-pop">
@@ -87,6 +88,14 @@
             <button data-l="sd" class="on">預期波動</button>
             <button data-l="prof" class="on">OI 分佈</button>
             <button data-l="fit" class="on" title="自動縮放時把主要籌碼價位納入畫面">籌碼入鏡</button>
+          </div>
+          <h4>籌碼地形圖</h4>
+          <div class="klayers" id="wsTerrain">
+            <button data-o="terrain" title="每天盤後各履約價的部位，畫成 K 線背後的熱區">顯示地形圖</button>
+            <button data-t="doi" title="實心＝當天增加，虛線框＝當天減少">每日增減</button>
+            <button data-t="oi" title="顏色越深，未平倉越多">未平倉量</button>
+            <button data-t="all">全部合約</button>
+            <button data-t="one" title="只看上方選的合約">所選合約</button>
           </div>
           <h4>均線、歷史與驗證</h4>
           <div class="klayers" id="wsLayers">
@@ -113,12 +122,13 @@
       <div class="ws-tools" role="toolbar" aria-label="繪圖工具">
         <button class="ws-tool" id="wsLine" title="水平線：在圖上點一下加入（Esc 取消）" aria-label="水平線">━</button>
         <button class="ws-tool" id="wsMeasure" title="量測：點兩下量點數、漲跌幅與 K 棒數（Esc 取消）" aria-label="量測">⇕</button>
+        <button class="ws-tool" id="wsStopTool" title="停損：在圖上點停損的位置，看收盤前碰到的機率（Esc 取消）" aria-label="停損健檢">損</button>
         <button class="ws-tool" id="wsClear" title="清除自己畫的水平線" aria-label="清除繪圖">✕</button>
       </div>
       <div class="ws-main">
         <div class="ws-chart">
           <div id="tvchart" class="tvchart"></div>
-          <div class="ws-leg"><div id="wsLegend"></div><div id="wsProb" class="ws-prob" hidden></div><div id="kOhlc" hidden></div></div>
+          <div class="ws-leg"><div id="wsLegend"></div><div id="wsProb" class="ws-prob" hidden></div><div id="wsTer" class="ws-prob ws-ter" hidden></div><div id="kOhlc" hidden></div></div>
           <div id="wsEdge" class="ws-edge"></div>
           <div id="wsLv" class="ws-lv" hidden></div>
           <div id="wsStale" class="ws-stale" role="status" hidden></div>
@@ -143,6 +153,7 @@
         <div class="ws-detail">
           <div class="ws-pane" data-s="levels">
             <div id="wsSpace" class="ws-now ws-space"></div>
+            <div id="wsStop" class="ws-now ws-space ws-stop"></div>
             <div id="wsBrief" class="ws-brief"></div>
             <div id="wsQfrCard" class="ws-now ws-qfr"></div>
             <div id="wsNow" class="ws-now"></div>
@@ -163,6 +174,7 @@
               <button data-c="flow">盤中成交</button>
               <button data-c="t">T 字報價</button>
             </div>
+            <div id="wsMove" class="ws-now ws-space ws-move"></div>
             <div id="chips">
             <div data-c="oi">
     <div class="card">
@@ -367,6 +379,8 @@
       <dl>
         <dt>Call 集中區 / Put 集中區</dt><dd>俗稱 Call 牆 / Put 牆。以資料日收盤價為準：Call 取收盤價以上、Put 取收盤價以下，8% 以內未平倉最多的履約價。用 2022 年起的 1 分 K 檢驗，碰到後反彈的比例（40.0%）沒有高於同樣距離的普通履約價（43.0%），所以這裡不稱為支撐或壓力。</dd>
         <dt>觸及機率</dt><dd>從現在到本交易日收盤（13:45），價格碰到某個價位的機率。由近月選擇權隱含波動率、本交易日已走幅度與剩餘時間估計，只談幅度、不判斷方向。準度見圖表右側「今日空間」卡片。</dd>
+        <dt>停損健檢</dt><dd>用同一個模型計算停損價在收盤前被碰到的機率，並列出碰到後當天又回到現價的歷史比例與停損出場金額（大台每點 200 元、小台 50 元、微台 10 元，不含手續費、交易稅與滑價）。輸入的部位只存在這台裝置，不會傳到伺服器。</dd>
+        <dt>籌碼地形圖</dt><dd>每天盤後各履約價的未平倉，從當天 15:00 起畫在 K 線背後。每一格上半是 Call、下半是 Put；「每日增減」的實心代表增加、虛線框代表減少。已扣掉到期結算的合約。只描述部位位置，不代表支撐、壓力或漲跌方向。</dd>
         <dt>最大痛點（Max Pain）</dt><dd>讓所有買方合計獲利最少（賣方賠付最少）的結算價，以各履約價未平倉逐點計算。</dd>
         <dt>預期波動</dt><dd>以價平跨式（ATM Call＋Put）權利金反推市場隱含的到期前一個標準差範圍：跨式價 ÷ 0.8。</dd>
         <dt>區間內機率</dt><dd>以上述標準差假設常態分佈估算，僅供比較策略用，實際行情有肥尾風險。</dd>
@@ -422,6 +436,8 @@
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 <script src="guide.js"></script>
+<script src="stop.js"></script>
+<script src="terrain.js"></script>
 <script src="workspace.js"></script>
 <script src="pwa.js"></script>
 </body>

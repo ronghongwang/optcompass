@@ -5,11 +5,12 @@
   const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
   /* 圖層組合：一次切換週期與所有圖層。沒列出的圖層一律關閉。 */
-  const FLAGS = ['q60', 'qfr', 'qfrLine', 'qfrRange', 'qfrBrk', 'qfrZone', 'qfrRev', 'ma', 'hist', 'verdict', 'events', 'alerts', 'flow'];
+  const FLAGS = ['q60', 'qfr', 'qfrLine', 'qfrRange', 'qfrBrk', 'qfrZone', 'qfrRev', 'ma', 'hist', 'verdict', 'events', 'alerts', 'flow', 'terrain'];
   const LAYERS = ['wall', 'sub', 'pain', 'sd', 'prof', 'prob', 'fit'];
   const PRESET = {
     plan:   { tf: '60', o: ['qfr', 'qfrLine', 'qfrRange', 'hist'], l: ['wall', 'prof', 'prob', 'fit'] },
     track:  { tf: '5',  o: ['q60', 'qfr', 'qfrLine', 'qfrBrk', 'alerts', 'flow'], l: ['wall', 'prob'] },
+    chips:  { tf: '60', o: ['terrain'], l: ['wall', 'prob'] },
     review: { tf: '15', o: ['q60', 'qfr', 'qfrLine', 'hist', 'verdict', 'events', 'alerts'], l: ['wall'] },
   };
   // 時段：日盤盤中預設「追蹤」，其餘時間預設「規劃」。同一時段內保留使用者自己的調整
@@ -17,7 +18,7 @@
     const t = Date.now() / 1000 + 8 * 3600, d = Math.floor(t / 86400), m = (t % 86400) / 60, wk = (d + 4) % 7;
     return wk > 0 && wk < 6 && m >= 525 && m < 825 ? 'D' + d : 'N' + Math.floor((t - 825 * 60) / 86400);
   };
-  const opt = Object.assign({ side: true, metric: 'net', tab: 'levels', chip: 'oi', legMin: true }, load('ws.opt2') || {});
+  const opt = Object.assign({ terrain: false, side: true, metric: 'net', tab: 'levels', chip: 'oi', legMin: true, terMode: 'doi', terOne: false }, load('ws.opt2') || {});
   if (opt.alerts == null) opt.alerts = opt.preset !== 'plan'; // 舊設定沒有這個圖層
   const usePreset = p => {
     for (const k of FLAGS) opt[k] = PRESET[p].o.includes(k);
@@ -253,7 +254,7 @@
       lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: { type: 'price', precision: 0, minMove: 1 }, autoscaleInfoProvider: () => null });
     W.s.qt = K.chart.addSeries(LC.LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
       autoscaleInfoProvider: () => null });
-    W.bg = new QBg(); K.candle.attachPrimitive(W.bg);
+    W.bg = new QBg(); K.candle.attachPrimitive(W.bg); Terrain.attach();
     W.mk = new Badges(); K.candle.attachPrimitive(W.mk);
     K.chart.subscribeCrosshairMove(onMove);
     K.chart.subscribeClick(onClick);
@@ -438,7 +439,7 @@
   }
 
   function onMove(p) {
-    W.hoverT = p && p.time != null ? p.time : null; legend(W.hoverT); hoverLabel(p); hoverProb(p);
+    W.hoverT = p && p.time != null ? p.time : null; legend(W.hoverT); hoverLabel(p); hoverProb(p); Terrain.hover(p);
     const tip = $('#wsTip');
     if (W.tool !== 'measure' || !W.anchor || W.anchor.done || !p || !p.point) return;
     const price = K.candle.coordinateToPrice(p.point.y); if (price == null) return;
@@ -451,6 +452,7 @@
   function onClick(p) {
     if (!p || !p.point) return;
     const price = K.candle.coordinateToPrice(p.point.y);
+    if (W.tool === 'stop' && price != null) { Stop.set(price); setTool(null); sideTab('levels'); $('#wsStop').scrollIntoView({ block: 'nearest' }); return; }
     if (W.tool === 'line' && price != null) {
       W.lines.push(Math.round(price)); save('ws.lines', W.lines); drawLines(); setTool(null); renderUser(); return;
     }
@@ -467,9 +469,11 @@
 
   function setTool(t) {
     W.tool = W.tool === t ? null : t; W.anchor = null; $('#wsTip').hidden = true;
-    $('#wsLine').classList.toggle('on', W.tool === 'line'); $('#wsMeasure').classList.toggle('on', W.tool === 'measure');
+    $('#wsLine').classList.toggle('on', W.tool === 'line'); $('#wsMeasure').classList.toggle('on', W.tool === 'measure'); $('#wsStopTool').classList.toggle('on', W.tool === 'stop');
     document.querySelector('.ws-chart').classList.toggle('tool', !!W.tool);
   }
+
+  W.tool_ = t => { if (phone()) { W.sheet = false; applySide(); } setTool(t); }; // 手機先收起面板才點得到圖
 
   /* ---------- 價格標籤：最多 5 個，離現價近的優先，彼此至少隔 21px；其餘滑到線上才顯示 ---------- */
   const GAP = 21, MAXL = 5;
@@ -564,6 +568,7 @@
     if (!S.eod || !W.m || !sideOpen()) return;
     if (opt.tab === 'levels') renderInsights(W.m);
     if (opt.tab === 'chips' && opt.chip !== 'flow') renderChips(W.m);
+    if (opt.tab === 'chips') { Terrain.card(); Terrain.load(); }
     if (opt.tab === 'inst') {
       const sig = [S.eod.generated, window.Guide && Guide.data ? Guide.data.days.length : 0, $('#wsSide').clientWidth].join('|');
       if (sig !== W.sig.inst) { W.sig.inst = sig; renderInst(); }
@@ -664,7 +669,7 @@
   }
 
   function renderSide() {
-    renderUser(); renderWatch(); if (W.m) { renderSpace(W.m); renderBrief(W.m); } renderQfr(); renderDir(); renderPane(); renderTrack();
+    renderUser(); renderWatch(); if (W.m) { renderSpace(W.m); Stop.render(); renderBrief(W.m); } renderQfr(); renderDir(); renderPane(); renderTrack();
     if (!W.hist || !W.hist.state.ready) { const w = waiting(); set('#wsNow', w); if (W.evFilter !== 'alert') set('#wsEvents', w); set('#wsVerdicts', w); set('#wsVerSum', ''); renderFlow(); return; }
     const H = W.hist, sfx = S.code.length === 6 ? 'M' : 'W';
     // 價位：本盤驗證＋同類集中區歷史表現
@@ -799,7 +804,7 @@
   W.render = m => {
     W.m = m;
     if (W.code !== S.code) {
-      W.code = S.code; loadFlow();
+      W.code = S.code; loadFlow(); Terrain.load();
       if (K.chart && W.times.length) W.onData(chartBars(false));
     }
     renderSide(); labelsSoon();
@@ -954,8 +959,9 @@
     btn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; btn.setAttribute('aria-expanded', String(!menu.hidden)); };
     document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
     const paint = () => {
-      document.querySelectorAll('#wsLayers button, #wsFlow button[data-o], #wsQfr button').forEach(b => b.classList.toggle('on', !!opt[b.dataset.o]));
+      document.querySelectorAll('#wsLayers button, #wsFlow button[data-o], #wsQfr button, #wsTerrain button[data-o]').forEach(b => b.classList.toggle('on', !!opt[b.dataset.o]));
       document.querySelectorAll('#wsFlow button[data-m]').forEach(b => b.classList.toggle('on', opt.metric === b.dataset.m));
+      document.querySelectorAll('#wsTerrain button[data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === 'one' ? opt.terOne : b.dataset.t === 'all' ? !opt.terOne : opt.terMode === b.dataset.t));
       document.querySelectorAll('#kLayers button').forEach(b => b.classList.toggle('on', !!K.layers[b.dataset.l]));
       document.querySelectorAll('#wsPreset button').forEach(b => b.classList.toggle('on', opt.preset === b.dataset.p));
       document.querySelectorAll('#kTf button').forEach(b => b.classList.toggle('on', b.dataset.tf === String(K.tf)));
@@ -965,7 +971,7 @@
       const b = e.target.closest('button'); if (!b) return;
       usePreset(b.dataset.p); keep(); K.tf = opt.tf === 'D' ? 'D' : +opt.tf; K.sig = ''; paint();
       $('#wsRange').querySelectorAll('button').forEach(x => x.classList.remove('on'));
-      setChartData(true); render();
+      setChartData(true); render(); Terrain.load(); Terrain.card();
     };
     $('#kLayers').addEventListener('click', () => { opt.layers = { ...K.layers }; custom(); });
     $('#kTf').addEventListener('click', () => { opt.tf = String(K.tf); custom(); labelsSoon(); });
@@ -977,6 +983,14 @@
       labelsSoon();
     };
     $('#wsLayers').onclick = toggle; $('#wsFlow').onclick = toggle; $('#wsQfr').onclick = toggle; paint();
+    const terrain = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      const t = b.dataset.t;
+      if (b.dataset.o) opt.terrain = !opt.terrain; else { opt.terrain = true; if (t === 'all' || t === 'one') opt.terOne = t === 'one'; else opt.terMode = t; }
+      custom(); Terrain.load(); Terrain.paint(); Terrain.card();
+    };
+    $('#wsTerrain').onclick = terrain;
+    $('#wsMove').onclick = e => { if (e.target.id === 'mvShow') { opt.terrain = !opt.terrain; custom(); Terrain.load(); Terrain.paint(); Terrain.card(); if (opt.terrain && phone()) { W.sheet = false; applySide(); } } };
     $('#wsLegend').onclick = e => {
       if (e.target.closest('[data-tog]')) { opt.legMin = !opt.legMin; keep(); return legend(W.hoverT); }
       const b = e.target.closest('[data-eye]'); if (!b) return;
@@ -999,7 +1013,7 @@
     $('#kTf').addEventListener('click', () => $('#wsRange').querySelectorAll('button').forEach(x => x.classList.remove('on')), true);
     const tick = () => { $('#wsClock').textContent = new Date(Date.now() + 8 * 3600e3).toISOString().slice(11, 19) + ' UTC+8'; };
     tick(); setInterval(tick, 1000);
-    $('#wsLine').onclick = () => setTool('line'); $('#wsMeasure').onclick = () => setTool('measure');
+    $('#wsLine').onclick = () => setTool('line'); $('#wsMeasure').onclick = () => setTool('measure'); $('#wsStopTool').onclick = () => setTool('stop');
     $('#wsClear').onclick = () => { W.lines = []; save('ws.lines', W.lines); drawLines(); renderUser(); setTool(null); };
     $('#wsLatest').onclick = () => K.chart && K.chart.timeScale().scrollToPosition(14, false);
     $('#wsSideBtn').onclick = () => { opt.side = !opt.side; keep(); applySide(); renderPane(); };
@@ -1025,10 +1039,10 @@
     document.addEventListener('pointerdown', () => { if (!audio || audio.state !== 'running') unlock(); });
     $('#toast').onclick = () => { $('#toast').hidden = true; if (S.tab !== 'chart') document.querySelector('#tabs button[data-tab="chart"]').click(); W.side('events'); };
     paintSound(); loadPb(); setInterval(loadPb, 10000);
-    loadHist(); loadQ60();
+    loadHist(); loadQ60(); setTimeout(() => Terrain.load(), 1500);
     const every = (fn, ms) => setInterval(() => { if (!document.hidden) fn(); }, ms);
     every(() => { if (S.tab === 'review') loadReview(); }, 30000);
     every(() => { if (S.tab === 'chart' && !document.hidden) labels(); }, 700); // 縮放價格軸、副圖開合都不會發事件，定時重排標籤
-    every(loadHist, 60000); every(loadFlow, 30000); every(loadQfr, 20000); every(loadQ60, 60000);
+    every(loadHist, 60000); every(loadFlow, 30000); every(() => Terrain.load(), 60000); every(loadQfr, 20000); every(loadQ60, 60000);
   });
 })();

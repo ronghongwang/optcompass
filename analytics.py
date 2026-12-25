@@ -897,6 +897,49 @@ def collector():
         time.sleep(max(5, 60 - (time.time() - t)))
 
 
+# ---------- 籌碼地形圖：各履約價未平倉隨時間的變化 ----------
+TERRAIN_DAYS, TERRAIN_NEAR = 90, 0.12
+
+
+def terrain_calc(oi, fut, code="all"):
+    """oi：{日期: {合約: {(履約價, C/P): 口數}}}；fut：{日期: 收盤}。
+
+    每天只算盤後仍未結算的合約，今昔都用同一批合約相減；到期歸零的部位不會被當成減倉。
+    回傳逐日 [履約價, Call 未平倉, Call 增減, Put 未平倉, Put 增減]，以及近 1、5 日的淨增減。"""
+    dates = [d for d in sorted(oi) if d in fut]
+
+    def diff(d, p):
+        live = [c for c in oi[d] if (code == "all" or c == code) and srv.expiry_of(c) > D(d)]
+        out = {}
+        for i, day in ((0, d), (2, p)):
+            for c in live if day else ():
+                for (k, cp), n in oi[day].get(c, {}).items():
+                    if abs(k - fut[d]) <= fut[d] * TERRAIN_NEAR:
+                        out.setdefault(k, [0, 0, 0, 0])[i + (cp == "P")] += n
+        return [[int(k), a, a - c if p else 0, b, b - e if p else 0] for k, (a, b, c, e) in sorted(out.items())]
+
+    days = [{"date": d, "F": fut[d], "k": diff(d, dates[i - 1] if i else None)} for i, d in enumerate(dates)]
+    if code != "all":                      # 合約掛牌第一天沒有前一日可比，之前的日子沒有資料
+        days = [x for x in days if x["k"]]
+    move = {}
+    for n in (1, 5):
+        if len(dates) > n:
+            r = [(k, a, b) for k, _, a, _, b in diff(dates[-1], dates[-1 - n])]
+            pick = lambda i, up: [[x[0], x[i]] for x in sorted(r, key=lambda x: -x[i] if up else x[i])[:3] if (x[i] if up else -x[i]) >= 50]
+            move[n] = {"from": dates[-1 - n], "c_up": pick(1, True), "c_dn": pick(1, False), "p_up": pick(2, True), "p_dn": pick(2, False)}
+    return {"code": code, "asof": dates[-1] if dates else None, "days": days, "move": move}
+
+
+def terrain(code="all"):
+    ds = [r[0] for r in q("select distinct date from oi order by date desc limit ?", (TERRAIN_DAYS,))]
+    if not ds:
+        return {"code": code, "asof": None, "days": [], "move": {}}
+    oi = {}
+    for d, c, k, cp, n in q("select date,code,k,cp,oi from oi where date>=?", (ds[-1],)):
+        oi.setdefault(d, {}).setdefault(c, {})[(k, cp)] = n
+    return terrain_calc(oi, dict(q("select date,c from fut where date>=?", (ds[-1],))), code)
+
+
 def attach(server_module):
     """開啟歷史庫，不啟動背景執行緒。"""
     global srv, _db
